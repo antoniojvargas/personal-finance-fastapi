@@ -2,6 +2,35 @@
 .DS_Store
 .AppleDouble
 .LSOverride
+._*
 
+## Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+## Node
+node_modules/
+dist/
+*.local
+.vite/
+
+## Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+## Entorno
+.env
+.env.*
+!.env.example
+
+## Docs internos
 INSTRUCCIONES.md
 MEJORAS.md
