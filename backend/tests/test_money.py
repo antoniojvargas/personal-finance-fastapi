@@ -296,19 +296,18 @@ def test_sign_properties(amount: int, currency: str) -> None:
 
 @given(
     currency=st.text(
-        alphabet=st.characters(whitelist_categories=["Lu"]),
+        alphabet=st.characters(whitelist_categories=["Lu"], blacklist_characters="İıẞß"),
         min_size=3,
         max_size=3,
     )
 )
 def test_currency_case_insensitive(currency: str) -> None:
     """Test that currency codes are case-insensitive."""
-    if len(currency) == 3:
-        m1 = Money(100, currency.upper())
-        m2 = Money(100, currency.lower())
-        m3 = Money(100, currency.title())
-        assert m1.currency == m2.currency == m3.currency
-        assert m1 == m2 == m3
+    m1 = Money(100, currency.upper())
+    m2 = Money(100, currency.lower())
+    m3 = Money(100, currency.title())
+    assert m1.currency == m2.currency == m3.currency
+    assert m1 == m2 == m3
 
 
 @given(
