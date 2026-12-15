@@ -30,3 +30,81 @@ La app usa **magic link** por email (sin contraseñas) para autenticar al usuari
 | Tests frontend | Vitest + React Testing Library + MSW | — |
 | E2E | Playwright | — |
 | Contenedores | Docker Compose (dev, test, e2e, prod) | — |
+
+## Puertos
+
+| Servicio | Puerto | Descripción |
+|---|---|---|
+| Frontend | 5173 | Aplicación React (Vite dev server) |
+| Backend API | 3000 | API FastAPI (health: `/api/health`, docs: `/api/docs`) |
+| PostgreSQL | 5432 | Base de datos principal |
+| Redis | 6379 | Caché, colas, sesiones, Pub/Sub |
+| Mailpit UI | 8025 | Interfaz web para ver emails de desarrollo |
+| Mailpit SMTP | 1025 | Servidor SMTP para envío de emails |
+
+## Arranque rápido
+
+### Requisitos previos
+
+- Docker y Docker Compose
+- `make` (opcional, para usar el Makefile)
+
+### Desarrollo
+
+```bash
+# Clonar el repositorio
+git clone <repo-url>
+cd personal-finance-fastapi
+
+# Copiar variables de entorno
+cp .env.example .env
+# Editar .env si es necesario (SECRET_KEY, etc.)
+
+# Levantar todos los servicios
+make up
+# o: docker compose up --build -d
+```
+
+La aplicación estará disponible en:
+- **Frontend**: http://localhost:5173
+- **API docs**: http://localhost:3000/api/docs
+- **Emails (Mailpit)**: http://localhost:8025
+
+### Comandos útiles (Makefile)
+
+```bash
+make up           # Iniciar servicios
+make down         # Parar y limpiar volúmenes
+make logs         # Ver logs en tiempo real
+make migrate      # Ejecutar migraciones de BD
+make revision msg="mensaje"  # Nueva migración Alembic
+make seed         # Poblar BD con datos demo
+make test         # Tests backend
+make test-frontend # Tests frontend
+make lint         # Linting (backend + frontend)
+make format       # Formateo de código
+make help         # Ver todos los comandos
+```
+
+### Tests
+
+```bash
+# Tests unitarios e integración backend
+make test
+
+# Tests unitarios frontend
+make test-frontend
+
+# Tests E2E (requiere docker-compose.e2e.yml)
+make test-e2e
+```
+
+### Variables de entorno principales
+
+Ver `.env.example` para la lista completa. Las obligatorias son:
+
+- `DATABASE_URL` - Conexión a PostgreSQL (asyncpg)
+- `REDIS_URL` - Conexión a Redis
+- `SECRET_KEY` - Clave secreta (mín. 32 caracteres)
+- `FRONTEND_URL` - URL del frontend para CORS y cookies
+- `SMTP_*` - Configuración de email (Mailpit en dev)

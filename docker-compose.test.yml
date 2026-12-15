@@ -1,0 +1,43 @@
+version: "3.9"
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: finance-postgres-test
+    environment:
+      POSTGRES_USER: finance_test
+      POSTGRES_PASSWORD: test_password
+      POSTGRES_DB: finance_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finance_test -d finance_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - finance-test-network
+
+  redis-test:
+    image: redis:7-alpine
+    container_name: finance-redis-test
+    command: redis-server --appendonly no
+    ports:
+      - "6380:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - finance-test-network
+
+networks:
+  finance-test-network:
+    driver: bridge
