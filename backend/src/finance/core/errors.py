@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError as PydanticValidationError
 
 from finance.core.logging import get_logger
+from finance.core.ratelimit import RateLimitExceeded
 
 logger = get_logger(__name__)
 
@@ -32,6 +33,10 @@ class AppValidationError(AppError):
         self, message: str = "Validation error", details: list[dict[str, Any]] | None = None
     ) -> None:
         super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", message, details)
+
+
+# Alias for backwards compatibility / common naming
+ValidationError = AppValidationError
 
 
 class Unauthorized(AppError):
@@ -110,6 +115,26 @@ async def pydantic_validation_error_handler(
     )
 
 
+async def rate_limit_error_handler(_: Request, exc: RateLimitExceeded) -> JSONResponse:
+    logger.warning(
+        "rate_limit_exceeded",
+        limit=exc.limit,
+        window_seconds=exc.window_seconds,
+        retry_after=exc.retry_after,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "error": {
+                "code": "RATE_LIMITED",
+                "message": f"Too many requests. Limit: {exc.limit} per {exc.window_seconds}s",
+                "details": [],
+            }
+        },
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.error("unhandled_error", path=request.url.path, error=str(exc))
     return _error_response(
@@ -121,4 +146,5 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(PydanticValidationError, pydantic_validation_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RateLimitExceeded, rate_limit_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, unhandled_error_handler)

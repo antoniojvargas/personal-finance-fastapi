@@ -1,0 +1,10 @@
+Hi,
+
+Click the link below to sign in (expires in {{ ttl_minutes }} minutes):
+
+{{ verify_url }}
+
+If you didn't request this, ignore this email.
+
+--
+Personal Finance
