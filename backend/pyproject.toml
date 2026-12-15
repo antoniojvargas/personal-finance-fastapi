@@ -95,6 +95,7 @@ ignore = [
     "UP017",   # datetime.UTC alias (Python 3.11+ but we use 3.12)
     "RUF005",  # iterable unpacking (preference)
     "PLR2004", # magic value (32 char secret key)
+    "ASYNC109", # timeout parameter name (we use asyncio.timeout internally)
 ]
 per-file-ignores = { "tests/*" = ["S101", "S105", "ARG001", "ARG002", "PLW0603"], "scripts/*" = ["S101", "ARG001"] }
 

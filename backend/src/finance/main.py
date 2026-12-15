@@ -1,11 +1,12 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from finance.core.config import get_settings
 from finance.core.errors import register_error_handlers
+from finance.core.health import HealthStatus, health_check
 from finance.core.logging import configure_logging, get_logger
 from finance.core.middleware import add_access_log_middleware, add_request_id_middleware
 from finance.db.engine import close_db, init_db
@@ -64,8 +65,15 @@ def create_app() -> FastAPI:
 
     # Health check
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> Response:
+        result = await health_check(timeout=2.0)
+        status_code = 200 if result.status == HealthStatus.HEALTHY else 503
+
+        return Response(
+            content=result.model_dump_json(),
+            status_code=status_code,
+            media_type="application/json",
+        )
 
     # Routers
     app.include_router(auth_router)
