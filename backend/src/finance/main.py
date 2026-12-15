@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from finance.core.config import get_settings
 from finance.core.errors import register_error_handlers
 from finance.core.logging import configure_logging, get_logger
-from finance.core.middleware import add_request_id_middleware
+from finance.core.middleware import add_access_log_middleware, add_request_id_middleware
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -46,6 +46,9 @@ def create_app() -> FastAPI:
 
     # Request ID middleware (must be first to capture all requests)
     app.add_middleware(add_request_id_middleware)
+
+    # Access log middleware (filters sensitive headers)
+    app.add_middleware(add_access_log_middleware)
 
     # CORS
     app.add_middleware(
