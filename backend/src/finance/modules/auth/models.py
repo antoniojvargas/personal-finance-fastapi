@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from finance.db.base import Base, IDTimestampMixin
+from finance.modules.imports.models import ImportJob
 
 
 class User(Base, IDTimestampMixin):
