@@ -69,12 +69,10 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
       VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:?VITE_PROXY_TARGET is required}
     volumes:
-      - ./backend/src:/app/src
-      - ./backend/pyproject.toml:/app/pyproject.toml
-      - ./backend/uv.lock:/app/uv.lock
+      - ./backend:/app
       # Exclude .venv and __pycache__ via anonymous volumes
-      - /app/src/finance/__pycache__
       - /app/.venv
+      - /app/src/finance/__pycache__
     ports:
       - "3000:3000"
     depends_on:
@@ -112,11 +110,10 @@ services:
       MAIL_FROM: ${MAIL_FROM:?MAIL_FROM is required}
       FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
     volumes:
-      - ./backend/src:/app/src
-      - ./backend/pyproject.toml:/app/pyproject.toml
-      - ./backend/uv.lock:/app/uv.lock
-      - /app/src/finance/__pycache__
+      - ./backend:/app
+      # Exclude .venv and __pycache__ via anonymous volumes
       - /app/.venv
+      - /app/src/finance/__pycache__
     depends_on:
       postgres:
         condition: service_healthy
@@ -133,19 +130,7 @@ services:
     environment:
       VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:?VITE_PROXY_TARGET is required}
     volumes:
-      - ./backend/frontend/src:/app/src
-      - ./backend/frontend/public:/app/public
-      - ./backend/frontend/index.html:/app/index.html
-      - ./backend/frontend/package.json:/app/package.json
-      - ./backend/frontend/package-lock.json:/app/package-lock.json
-      - ./backend/frontend/tsconfig.json:/app/tsconfig.json
-      - ./backend/frontend/tsconfig.app.json:/app/tsconfig.app.json
-      - ./backend/frontend/tsconfig.node.json:/app/tsconfig.node.json
-      - ./backend/frontend/vite.config.ts:/app/vite.config.ts
-      - ./backend/frontend/tailwind.config.js:/app/tailwind.config.js
-      - ./backend/frontend/postcss.config.js:/app/postcss.config.js
-      - ./backend/frontend/eslint.config.js:/app/eslint.config.js
-      - ./backend/frontend/prettier.config.js:/app/prettier.config.js
+      - ./backend/frontend:/app
       # Exclude node_modules via anonymous volume
       - /app/node_modules
     ports:
