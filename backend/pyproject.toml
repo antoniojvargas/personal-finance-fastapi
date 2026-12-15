@@ -95,7 +95,7 @@ ignore = [
     "RUF005",  # iterable unpacking (preference)
     "PLR2004", # magic value (32 char secret key)
 ]
-per-file-ignores = { "tests/*" = ["S101", "ARG001", "ARG002", "PLW0603"], "scripts/*" = ["S101", "ARG001"] }
+per-file-ignores = { "tests/*" = ["S101", "S105", "ARG001", "ARG002", "PLW0603"], "scripts/*" = ["S101", "ARG001"] }
 
 [tool.ruff.format]
 quote-style = "double"
