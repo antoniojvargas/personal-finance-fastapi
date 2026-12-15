@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Cookie, Depends, Response, status
+from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +7,7 @@ from finance.core.cookies import clear_session_cookie, set_session_cookie
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
 from finance.core.mail import Mailer, create_mailer
+from finance.core.ratelimit import rate_limit_magic_link
 from finance.core.sessions import SessionManager, get_session_manager
 from finance.db.engine import get_session
 from finance.modules.auth.models import User
@@ -69,10 +70,14 @@ async def get_current_user(
 
 @router.post("/magic-link", response_model=MagicLinkResponse, status_code=status.HTTP_202_ACCEPTED)
 async def request_magic_link(
-    request: MagicLinkRequest,
+    request: Request,
+    body: MagicLinkRequest,
     auth_service: AuthService = Depends(get_auth_service),
 ) -> MagicLinkResponse:
-    await auth_service.request_magic_link(request.email)
+    # Rate limiting: 5/hr per email, 20/hr per IP
+    await rate_limit_magic_link(request, body.email)
+
+    await auth_service.request_magic_link(body.email)
     return MagicLinkResponse()
 
 

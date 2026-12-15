@@ -16,6 +16,7 @@ from finance.core.mail import (
     SmtpMailer,
     create_mailer,
 )
+from finance.core.ratelimit import RateLimitExceeded, rate_limit_magic_link
 from finance.core.sessions import (
     SessionManager,
     close_session_manager,
@@ -31,6 +32,7 @@ __all__ = [
     "InMemoryMailer",
     "MailError",
     "Mailer",
+    "RateLimitExceeded",
     "SentEmail",
     "SessionManager",
     "SmtpMailer",
@@ -38,6 +40,7 @@ __all__ = [
     "close_session_manager",
     "create_mailer",
     "get_session_manager",
+    "rate_limit_magic_link",
     "set_session_cookie",
     "set_session_manager",
 ]
