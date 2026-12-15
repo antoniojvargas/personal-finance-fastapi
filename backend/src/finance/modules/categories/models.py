@@ -1,10 +1,52 @@
 import uuid
+from enum import StrEnum
 
-from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from finance.db.base import Base, IDTimestampMixin
+
+
+class CategoryKind(str):
+    EXPENSE = "expense"
+    INCOME = "income"
+
+
+class MatchType(StrEnum):
+    CONTAINS = "contains"
+    REGEX = "regex"
+
+
+class CategoryRule(Base, IDTimestampMixin):
+    __tablename__ = "category_rules"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    pattern: Mapped[str] = mapped_column(String(500), nullable=False)
+    match_type: Mapped[str] = mapped_column(String(20), nullable=False)  # contains | regex
+    category_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("categories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    priority: Mapped[int] = mapped_column(nullable=False, default=0)
+
+    user: Mapped["User"] = relationship(back_populates="rules", lazy="raise")
+    category: Mapped["Category"] = relationship(back_populates="rules", lazy="raise")
+
+    __table_args__ = (
+        CheckConstraint(
+            "match_type IN ('contains', 'regex')",
+            name="ck_category_rules_match_type_valid",
+        ),
+        Index("ix_category_rules_user_priority", "user_id", "priority"),
+    )
 
 
 class CategoryKind(str):

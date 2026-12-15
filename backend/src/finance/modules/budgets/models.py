@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,4 +32,6 @@ class Budget(Base, IDTimestampMixin):
     __table_args__ = (
         UniqueConstraint("category_id", "month", name="uq_budgets_category_month"),
         Index("ix_budgets_user_month", "user_id", "month"),
+        # Ensure month is always the first day of the month
+        CheckConstraint("EXTRACT(DAY FROM month) = 1", name="ck_budgets_month_day_one"),
     )
