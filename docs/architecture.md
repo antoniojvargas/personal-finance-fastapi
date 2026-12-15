@@ -60,11 +60,131 @@ backend/src/finance/
 - `Money` value object in `core/money.py` handles formatting/parsing per currency decimals (JPY=0, USD=2, KWD=3)
 - In JSON: integer + currency field. In UI: `Intl.NumberFormat`
 
-### Authentication
-- **Magic link only** — no passwords to leak
-- Token: single-use, 15 min TTL, only SHA-256 hash stored
-- Session in Redis (revocable), cookie `HttpOnly; SameSite=Lax; Secure` in prod
-- Verification is `POST` from SPA (email scanners would consume GET links)
+### Authentication (Magic Link)
+
+**Goal**: Passwordless authentication — no passwords to leak, no credential stuffing, no reset flows.
+
+#### Flow
+
+```
+┌─────────┐     POST /auth/magic-link     ┌─────────────┐
+│  SPA    │ ─────────────────────────────▶ │   Backend   │
+│         │  { "email": "user@domain" }   │             │
+└─────────┘                                 └──────┬──────┘
+                                                   │
+                            (always same response) │
+                                                   ▼
+                        ┌─────────────────────────────────────┐
+                        │  1. Lookup user by email            │
+                        │  2. Generate 32-byte random token   │
+                        │  3. Store SHA256(token) + metadata  │
+                        │     in login_tokens table           │
+                        │  4. Send email with magic link      │
+                        │     containing PLAIN token          │
+                        │  5. Return 200 OK regardless of     │
+                        │     whether email exists            │
+                        └─────────────────────────────────────┘
+                                                   │
+                                                   ▼
+┌─────────┐     GET /auth/verify?token=...      ┌─────────────┐
+│  User   │ ─────────────────────────────────────▶ │   Backend   │
+│ clicks  │     (via email link)                  │             │
+└─────────┘                                       └──────┬──────┘
+                                                          │
+                         ┌────────────────────────────────┘
+                         ▼
+         ┌─────────────────────────────────────────────┐
+         │  1. Hash token → SHA256                     │
+         │  2. Lookup login_tokens by hash             │
+         │  3. Validate: not used, not expired (15m)   │
+         │  4. Mark token as used (single-use)         │
+         │  5. Create session in Redis (30d TTL)       │
+         │  6. Set HttpOnly cookie with session_id     │
+         │  7. Redirect to app (or return JSON for SPA)│
+         └─────────────────────────────────────────────┘
+```
+
+#### Security Decisions
+
+| Decision | Rationale |
+|----------|-----------|
+| **No password storage** | Eliminates credential leaks, reset flows, stuffing attacks |
+| **Token TTL: 15 minutes** | Short window limits exposure if email intercepted |
+| **Single-use token** | Prevents replay; consumed on verification |
+| **Only SHA-256 stored** | DB breach → no usable tokens (preimage resistance) |
+| **Identical response for exist/non-exist** | Prevents email enumeration (account discovery) |
+| **POST verification (not GET)** | Email scanners/previewers won't consume the token |
+| **Session in Redis** | Revocable instantly (logout, security events, admin action) |
+| **Cookie: `HttpOnly; SameSite=Lax; Secure`** | XSS can't read; CSRF mitigated; HTTPS only in prod |
+| **Session TTL: 30 days rolling** | Balance UX (stay logged in) vs. risk (bounded exposure) |
+| **Token entropy: 32 bytes (256 bits)** | Cryptographically unguessable |
+
+#### Database: `login_tokens` table
+
+```sql
+CREATE TABLE login_tokens (
+    id           UUID PRIMARY KEY DEFAULT uuid_generate_v7(),
+    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash   BYTEA NOT NULL,          -- SHA256(token)
+    expires_at   TIMESTAMPTZ NOT NULL,    -- now + 15 min
+    used_at      TIMESTAMPTZ,             -- null until consumed
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ON login_tokens (user_id, used_at) WHERE used_at IS NULL;
+```
+
+#### Redis Session
+
+```
+Key:    session:{session_id}  (UUID v7)
+Value:  JSON { "user_id": "...", "created_at": "..." }
+TTL:    30 days (sliding on each request)
+```
+
+Cookie: `session_id=<uuid>; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=2592000`
+
+#### Token Generation
+
+```python
+# 32 random bytes → URL-safe base64 (no padding)
+token = secrets.token_urlsafe(32)  # 43 chars, 256 bits entropy
+token_hash = hashlib.sha256(token.encode()).digest()  # 32 bytes stored
+```
+
+#### Email Template (Text + HTML)
+
+```
+Subject: Your login link for Personal Finance
+
+Hi,
+
+Click the link below to sign in (expires in 15 minutes):
+
+{frontend_url}/auth/verify?token={plain_token}
+
+If you didn't request this, ignore this email.
+```
+
+#### Rate Limiting
+
+- **Magic link request**: 3 requests / hour per email (prevents spam)
+- **Verification attempts**: 5 attempts / token (then auto-invalidates)
+- Applied via Redis counters with sliding window
+
+#### Logout
+
+```
+POST /auth/logout
+→ Delete session from Redis
+→ Clear cookie (Set-Cookie: session_id=; Max-Age=0)
+→ 204 No Content
+```
+
+#### Session Refresh (Sliding TTL)
+
+On each authenticated request:
+- If session TTL < 24h remaining → reset to 30d in Redis
+- No new cookie needed (same session_id)
 
 ### Import Deduplication
 - `import_hash = SHA256(date, amount, normalized_description, file_row_ordinal)`
