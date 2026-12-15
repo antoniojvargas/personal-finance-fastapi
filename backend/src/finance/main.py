@@ -8,7 +8,11 @@ from finance.core.config import get_settings
 from finance.core.errors import register_error_handlers
 from finance.core.health import HealthStatus, health_check
 from finance.core.logging import configure_logging, get_logger
-from finance.core.middleware import add_access_log_middleware, add_request_id_middleware
+from finance.core.middleware import (
+    add_access_log_middleware,
+    add_request_id_middleware,
+    add_security_headers_middleware,
+)
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -59,6 +63,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Security headers
+    app.add_middleware(add_security_headers_middleware, is_production=settings.is_production)
 
     # Error handlers
     register_error_handlers(app)

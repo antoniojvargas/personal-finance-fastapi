@@ -146,3 +146,77 @@ class AccessLogMiddleware:
 def add_access_log_middleware(app: ASGIApp) -> ASGIApp:
     """Factory to add access log middleware to an ASGI app."""
     return AccessLogMiddleware(app)
+
+
+class SecurityHeadersMiddleware:
+    """
+    Pure ASGI middleware for adding security headers to responses.
+
+    Adds the following headers:
+    - X-Content-Type-Options: nosniff
+    - X-Frame-Options: DENY
+    - X-XSS-Protection: 1; mode=block
+    - Referrer-Policy: strict-origin-when-cross-origin
+    - Permissions-Policy: geolocation=(), microphone=(), camera=()
+    - Strict-Transport-Security (only in production with HTTPS)
+    - Content-Security-Policy (restrictive default)
+    """
+
+    def __init__(self, app: ASGIApp, is_production: bool = False) -> None:
+        self.app = app
+        self.is_production = is_production
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message: MutableMapping[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+
+                # Security headers
+                security_headers = [
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"x-xss-protection", b"1; mode=block"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"permissions-policy", b"geolocation=(), microphone=(), camera=()"),
+                ]
+
+                # HSTS only in production with HTTPS
+                if self.is_production:
+                    security_headers.append(
+                        (b"strict-transport-security", b"max-age=31536000; includeSubDomains")
+                    )
+
+                # CSP - restrictive by default
+                csp = (
+                    "default-src 'self'; "
+                    "script-src 'self'; "
+                    "style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data:; "
+                    "font-src 'self'; "
+                    "connect-src 'self'; "
+                    "frame-ancestors 'none'; "
+                    "base-uri 'self'; "
+                    "form-action 'self'"
+                )
+                security_headers.append((b"content-security-policy", csp.encode()))
+
+                # Add security headers (avoid duplicates)
+                existing_headers = {k.lower(): v for k, v in headers}
+                for key, value in security_headers:
+                    if key.lower() not in existing_headers:
+                        headers.append((key, value))
+
+                message["headers"] = headers
+
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+def add_security_headers_middleware(app: ASGIApp, is_production: bool = False) -> ASGIApp:
+    """Factory to add security headers middleware to an ASGI app."""
+    return SecurityHeadersMiddleware(app, is_production)
