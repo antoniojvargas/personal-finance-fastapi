@@ -35,6 +35,10 @@ class AppValidationError(AppError):
         super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", message, details)
 
 
+# Alias for backwards compatibility / common naming
+ValidationError = AppValidationError
+
+
 class Unauthorized(AppError):
     def __init__(
         self, message: str = "Unauthorized", details: list[dict[str, Any]] | None = None

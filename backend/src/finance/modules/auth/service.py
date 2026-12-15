@@ -53,8 +53,7 @@ class AuthService:
             logger.warning("magic_link_invalid_or_expired", token_hash=token_hash[:8])
             raise Unauthorized("Invalid or expired magic link")
 
-        session_id = self.session_manager.generate_session_id()
-        await self.session_manager.create_session(login_token.user_id)
+        session_id = await self.session_manager.create_session(login_token.user_id)
 
         logger.info("session_created", user_id=str(login_token.user_id))
         return login_token.user_id, session_id

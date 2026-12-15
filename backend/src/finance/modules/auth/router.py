@@ -1,8 +1,9 @@
+from typing import Any
+
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance.core.config import get_settings
 from finance.core.cookies import clear_session_cookie, set_session_cookie
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
@@ -25,7 +26,12 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-settings = get_settings()
+
+def get_settings_cached() -> Any:
+    """Lazy settings getter to avoid import-time validation."""
+    from finance.core.config import get_settings as _get_settings
+
+    return _get_settings()
 
 
 def get_auth_service(
