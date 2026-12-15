@@ -42,6 +42,9 @@ class Category(Base, IDTimestampMixin):
     rules: Mapped[list["CategoryRule"]] = relationship(back_populates="category", lazy="raise")
 
     __table_args__ = (
+        # Unique constraint on (user_id, parent_id, name)
+        # Note: For true case-insensitive uniqueness, a functional index on
+        # lower(name) would be needed (requires PostgreSQL expression index).
         UniqueConstraint("user_id", "parent_id", "name", name="uq_categories_user_parent_name"),
         Index("ix_categories_user_kind", "user_id", "kind"),
     )

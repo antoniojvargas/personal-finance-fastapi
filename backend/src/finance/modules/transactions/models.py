@@ -26,7 +26,12 @@ class Transaction(Base, IDTimestampMixin):
     booked_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     amount_minor: Mapped[int] = mapped_column(
         nullable=False
-    )  # Signed: positive = income, negative = expense
+    )  # Signed: positive = income, negative = expense.
+    # Amount is stored as integer in minor units (cents) to avoid floating-point errors.
+    # The sign indicates direction: positive = money in (income), negative = money out (expense).
+    # Currency is NOT stored here; it lives on the Account (account.currency).
+    # This prevents mixing currencies in a single transaction and ensures consistency:
+    # all amounts in an account share the same currency by definition.
     description: Mapped[str] = mapped_column(String(500), nullable=False)
     category_id: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
