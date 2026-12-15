@@ -1,22 +1,66 @@
 import js from '@eslint/js'
 import globals from 'globals'
+import reactPlugin from 'eslint-plugin-react'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
+import jsxA11y from 'eslint-plugin-jsx-a11y'
 import tseslint from 'typescript-eslint'
+import eslintConfigPrettier from 'eslint-config-prettier'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['dist', 'node_modules', 'build', '.vite', '*.config.*']),
   {
     files: ['**/*.{ts,tsx}'],
-    extends: [
-      js.configs.recommended,
-      tseslint.configs.recommended,
-      reactHooks.configs.flat.recommended,
-      reactRefresh.configs.vite,
-    ],
+    plugins: {
+      react: reactPlugin,
+      '@typescript-eslint': tseslint.plugin,
+      'react-hooks': reactHooks,
+      'react-refresh': reactRefresh,
+      'jsx-a11y': jsxA11y,
+    },
     languageOptions: {
       globals: globals.browser,
+      parser: tseslint.parser,
+      parserOptions: {
+        ecmaFeatures: {
+          jsx: true,
+        },
+        sourceType: 'module',
+      },
+    },
+    settings: {
+      react: {
+        version: '19',
+      },
+    },
+    rules: {
+      // ESLint recommended
+      ...js.configs.recommended.rules,
+      // TypeScript recommended
+      ...tseslint.configs.recommended.rules,
+      // React hooks recommended
+      ...reactHooks.configs.flat.recommended.rules,
+      // React refresh
+      ...reactRefresh.configs.vite.rules,
+      // JSX a11y recommended
+      ...jsxA11y.configs.recommended.rules,
+      // Prettier
+      ...eslintConfigPrettier.rules,
+
+      // Overrides - disable rules requiring type info
+      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/no-misused-promises': 'off',
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      '@typescript-eslint/consistent-type-imports': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+      'react/self-closing-comp': 'error',
+      'react/jsx-no-useless-fragment': 'warn',
+      'jsx-a11y/anchor-is-valid': 'error',
+      'jsx-a11y/click-events-have-key-events': 'warn',
+      'jsx-a11y/no-noninteractive-element-interactions': 'warn',
+      'jsx-a11y/role-has-required-aria-props': 'warn',
     },
   },
 ])
