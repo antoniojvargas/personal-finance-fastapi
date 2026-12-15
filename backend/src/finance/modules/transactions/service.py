@@ -1,0 +1,161 @@
+from datetime import date
+from uuid import UUID
+
+from finance.core.errors import Conflict, NotFound, ValidationError
+from finance.core.logging import get_logger
+from finance.modules.accounts.repository import AccountRepository
+from finance.modules.categories.repository import CategoryRepository
+from finance.modules.transactions.repository import TransactionRepository
+
+logger = get_logger(__name__)
+
+
+class TransactionService:
+    def __init__(
+        self,
+        repository: TransactionRepository,
+        account_repository: AccountRepository,
+        category_repository: CategoryRepository,
+    ) -> None:
+        self.repository = repository
+        self.account_repository = account_repository
+        self.category_repository = category_repository
+
+    async def create_transaction(
+        self,
+        user_id: UUID,
+        account_id: UUID,
+        booked_on: date,
+        amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ):
+        # Validate account belongs to user
+        account = await self.account_repository.get_by_id(account_id, user_id)
+        if not account:
+            raise NotFound("Account not found")
+
+        # Validate category if provided
+        if category_id:
+            category = await self.category_repository.get_by_id(category_id, user_id)
+            if not category:
+                raise NotFound("Category not found")
+            # Validate category kind matches amount sign
+            if category.kind == "expense" and amount_minor > 0:
+                raise ValidationError("Expense category cannot have positive amount")
+            if category.kind == "income" and amount_minor < 0:
+                raise ValidationError("Income category cannot have negative amount")
+
+        txn = await self.repository.create(
+            user_id, account_id, booked_on, amount_minor, description, category_id, None, None, notes
+        )
+        logger.info("transaction_created", transaction_id=str(txn.id), user_id=str(user_id))
+        return txn
+
+    async def create_transfer(
+        self,
+        user_id: UUID,
+        from_account_id: UUID,
+        to_account_id: UUID,
+        booked_on: date,
+        from_amount_minor: int,
+        to_amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ):
+        # Validate accounts
+        from_account = await self.account_repository.get_by_id(from_account_id, user_id)
+        to_account = await self.account_repository.get_by_id(to_account_id, user_id)
+        if not from_account or not to_account:
+            raise NotFound("One or both accounts not found")
+
+        if from_account.id == to_account.id:
+            raise ValidationError("Cannot transfer to the same account")
+
+        # Validate category if provided
+        if category_id:
+            category = await self.category_repository.get_by_id(category_id, user_id)
+            if not category:
+                raise NotFound("Category not found")
+
+        from_txn, to_txn = await self.repository.create_transfer_pair(
+            user_id,
+            from_account_id,
+            to_account_id,
+            booked_on,
+            from_amount_minor,
+            to_amount_minor,
+            description,
+            category_id,
+            None,
+            notes,
+        )
+        logger.info(
+            "transfer_created",
+            transfer_id=str(from_txn.transfer_id),
+            user_id=str(user_id),
+        )
+        return from_txn, to_txn
+
+    async def get_transaction(self, txn_id: UUID, user_id: UUID):
+        txn = await self.repository.get_by_id(txn_id, user_id)
+        if not txn:
+            raise NotFound("Transaction not found")
+        return txn
+
+    async def list_transactions(
+        self,
+        user_id: UUID,
+        account_id: UUID | None = None,
+        category_id: UUID | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        q: str | None = None,
+        uncategorized: bool | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ):
+        return await self.repository.list_transactions(
+            user_id, account_id, category_id, from_date, to_date, q, uncategorized, cursor, limit
+        )
+
+    async def update_transaction(
+        self,
+        txn_id: UUID,
+        user_id: UUID,
+        booked_on: date | None = None,
+        amount_minor: int | None = None,
+        description: str | None = None,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ):
+        # Validate category if provided
+        if category_id:
+            category = await self.category_repository.get_by_id(category_id, user_id)
+            if not category:
+                raise NotFound("Category not found")
+            # Validate sign if amount is also being changed
+            if amount_minor is not None:
+                if category.kind == "expense" and amount_minor > 0:
+                    raise ValidationError("Expense category cannot have positive amount")
+                if category.kind == "income" and amount_minor < 0:
+                    raise ValidationError("Income category cannot have negative amount")
+
+        txn = await self.repository.update(
+            txn_id, user_id, booked_on, amount_minor, description, category_id, notes
+        )
+        if not txn:
+            raise NotFound("Transaction not found")
+        logger.info("transaction_updated", transaction_id=str(txn_id), user_id=str(user_id))
+        return txn
+
+    async def delete_transaction(self, txn_id: UUID, user_id: UUID):
+        success = await self.repository.delete(txn_id, user_id)
+        if not success:
+            raise NotFound("Transaction not found")
+        logger.info("transaction_deleted", transaction_id=str(txn_id), user_id=str(user_id))
+
+    async def get_uncategorized_count(self, user_id: UUID) -> int:
+        return await self.repository.count_uncategorized(user_id)
