@@ -1,12 +1,18 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from finance.core.config import get_settings
 from finance.core.errors import register_error_handlers
+from finance.core.health import HealthStatus, health_check
 from finance.core.logging import configure_logging, get_logger
+from finance.core.middleware import (
+    add_access_log_middleware,
+    add_request_id_middleware,
+    add_security_headers_middleware,
+)
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -43,6 +49,12 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json" if not settings.is_production else None,
     )
 
+    # Request ID middleware (must be first to capture all requests)
+    app.add_middleware(add_request_id_middleware)
+
+    # Access log middleware (filters sensitive headers)
+    app.add_middleware(add_access_log_middleware)
+
     # CORS
     app.add_middleware(
         CORSMiddleware,
@@ -52,13 +64,23 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Security headers
+    app.add_middleware(add_security_headers_middleware, is_production=settings.is_production)
+
     # Error handlers
     register_error_handlers(app)
 
     # Health check
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> Response:
+        result = await health_check(timeout=2.0)
+        status_code = 200 if result.status == HealthStatus.HEALTHY else 503
+
+        return Response(
+            content=result.model_dump_json(),
+            status_code=status_code,
+            media_type="application/json",
+        )
 
     # Routers
     app.include_router(auth_router)

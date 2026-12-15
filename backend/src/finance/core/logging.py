@@ -1,3 +1,4 @@
+import contextvars
 import logging
 import sys
 from typing import Any
@@ -6,6 +7,11 @@ import structlog
 from structlog.types import EventDict, Processor
 
 from finance.core.config import get_settings
+
+# Global request_id contextvar for middleware
+request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "request_id", default=None
+)
 
 
 def _drop_sensitive_fields(_: Any, __: str, event_dict: EventDict) -> EventDict:
@@ -17,25 +23,11 @@ def _drop_sensitive_fields(_: Any, __: str, event_dict: EventDict) -> EventDict:
     return event_dict
 
 
-def _add_request_id(_: Any, __: str, event_dict: EventDict) -> EventDict:
-    """Add request_id from contextvars if present."""
-    import contextvars
-
-    request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-        "request_id", default=None
-    )
-    request_id = request_id_var.get()
-    if request_id:
-        event_dict["request_id"] = request_id
-    return event_dict
-
-
 def configure_logging() -> None:
     settings = get_settings()
 
     shared_processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,
-        _add_request_id,
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),
         _drop_sensitive_fields,
@@ -62,11 +54,11 @@ def configure_logging() -> None:
     )
 
     # Configure stdlib logging to use structlog
-    logging.basicConfig(
-        format="%(message)s",
-        stream=sys.stdout,
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-    )
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root_logger = logging.getLogger()
+    root_logger.handlers = [handler]
+    root_logger.setLevel(getattr(logging, settings.log_level.upper(), logging.INFO))
 
     # Silence noisy loggers
     for logger_name in ["uvicorn.access", "sqlalchemy.engine", "sqlalchemy.pool"]:
@@ -75,3 +67,13 @@ def configure_logging() -> None:
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     return structlog.get_logger(name)  # type: ignore[no-any-return]
+
+
+def set_request_id(request_id: str) -> None:
+    """Set request ID in contextvars for current request."""
+    request_id_var.set(request_id)
+
+
+def clear_request_id() -> None:
+    """Clear request ID from contextvars."""
+    request_id_var.set(None)
