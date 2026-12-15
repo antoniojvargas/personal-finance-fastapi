@@ -5,6 +5,7 @@ from finance.core.config import get_settings
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
 from finance.core.mail import Mailer, create_mailer
+from finance.core.sessions import SessionManager, get_session_manager
 from finance.db.engine import get_session
 from finance.modules.auth.schemas import (
     LogoutResponse,
@@ -26,10 +27,11 @@ settings = get_settings()
 def get_auth_service(
     session: AsyncSession = Depends(get_session),
     mailer: Mailer = Depends(create_mailer),
+    session_manager: SessionManager = Depends(get_session_manager),
 ) -> AuthService:
     from finance.modules.auth.repository import AuthRepository
 
-    return AuthService(AuthRepository(session), mailer)
+    return AuthService(AuthRepository(session), mailer, session_manager)
 
 
 async def get_current_user_id(
