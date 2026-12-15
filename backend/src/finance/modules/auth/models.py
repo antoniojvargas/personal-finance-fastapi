@@ -3,7 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from finance.db.base import Base, IDTimestampMixin
 
@@ -15,6 +15,11 @@ class User(Base, IDTimestampMixin):
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
     base_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EUR")
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Europe/Madrid")
+
+    @validates("email")
+    def _validate_email(self, key: str, email: str) -> str:
+        """Ensure email is stored in lowercase."""
+        return email.lower().strip()
 
     # Relationships
     accounts: Mapped[list["Account"]] = relationship(back_populates="user", lazy="raise")

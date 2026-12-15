@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,4 +35,10 @@ class Account(Base, IDTimestampMixin):
     user: Mapped["User"] = relationship(back_populates="accounts", lazy="raise")
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="account", lazy="raise")
 
-    __table_args__ = (Index("ix_accounts_user_archived", "user_id", "archived_at"),)
+    __table_args__ = (
+        Index("ix_accounts_user_archived", "user_id", "archived_at"),
+        CheckConstraint(
+            "type IN ('checking', 'savings', 'credit', 'cash')",
+            name="ck_accounts_type_valid",
+        ),
+    )
