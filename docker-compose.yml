@@ -1,0 +1,165 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: finance-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - finance-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: finance-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - finance-network
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: finance-mailpit
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    networks:
+      - finance-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: finance-backend
+    environment:
+      APP_ENV: ${APP_ENV:?APP_ENV is required}
+      LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
+      SMTP_PORT: ${SMTP_PORT:?SMTP_PORT is required}
+      SMTP_USER: ${SMTP_USER:?SMTP_USER is required}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD is required}
+      MAIL_FROM: ${MAIL_FROM:?MAIL_FROM is required}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+      VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:?VITE_PROXY_TARGET is required}
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/pyproject.toml:/app/pyproject.toml
+      - ./backend/uv.lock:/app/uv.lock
+      # Exclude .venv and __pycache__ via anonymous volumes
+      - /app/src/finance/__pycache__
+      - /app/.venv
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - finance-network
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: finance-worker
+    command: ["uv", "run", "arq", "finance.worker.settings.WorkerSettings"]
+    environment:
+      APP_ENV: ${APP_ENV:?APP_ENV is required}
+      LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
+      SMTP_PORT: ${SMTP_PORT:?SMTP_PORT is required}
+      SMTP_USER: ${SMTP_USER:?SMTP_USER is required}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD is required}
+      MAIL_FROM: ${MAIL_FROM:?MAIL_FROM is required}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/pyproject.toml:/app/pyproject.toml
+      - ./backend/uv.lock:/app/uv.lock
+      - /app/src/finance/__pycache__
+      - /app/.venv
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - finance-network
+
+  frontend:
+    build:
+      context: ./backend/frontend
+      dockerfile: Dockerfile
+    container_name: finance-frontend
+    environment:
+      VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:?VITE_PROXY_TARGET is required}
+    volumes:
+      - ./backend/frontend/src:/app/src
+      - ./backend/frontend/public:/app/public
+      - ./backend/frontend/index.html:/app/index.html
+      - ./backend/frontend/package.json:/app/package.json
+      - ./backend/frontend/package-lock.json:/app/package-lock.json
+      - ./backend/frontend/tsconfig.json:/app/tsconfig.json
+      - ./backend/frontend/tsconfig.app.json:/app/tsconfig.app.json
+      - ./backend/frontend/tsconfig.node.json:/app/tsconfig.node.json
+      - ./backend/frontend/vite.config.ts:/app/vite.config.ts
+      - ./backend/frontend/tailwind.config.js:/app/tailwind.config.js
+      - ./backend/frontend/postcss.config.js:/app/postcss.config.js
+      - ./backend/frontend/eslint.config.js:/app/eslint.config.js
+      - ./backend/frontend/prettier.config.js:/app/prettier.config.js
+      # Exclude node_modules via anonymous volume
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - finance-network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  finance-network:
+    driver: bridge
