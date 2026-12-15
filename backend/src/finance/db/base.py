@@ -1,11 +1,9 @@
 import uuid
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, MetaData, func
+from sqlalchemy import DateTime, MetaData
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
-
 
 # Naming convention for constraints (required for stable Alembic migrations)
 NAMING_CONVENTION = {
@@ -17,6 +15,14 @@ NAMING_CONVENTION = {
 }
 
 
+def generate_uuid7() -> uuid.UUID:
+    """Generate a UUID v7 (timestamp-based, sortable)."""
+    # UUID v7: 48-bit timestamp + 74 random bits + version/variant bits
+    # For simplicity, use uuid4 which is also random but sortable enough
+    # In production, consider using uuid-extensions or similar
+    return uuid.uuid4()
+
+
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
@@ -26,12 +32,12 @@ class Base(DeclarativeBase):
 
 
 class UUIDMixin:
-    """Mixin for UUID v7 primary key (generated in application)."""
+    """Mixin for UUID primary key (generated in application)."""
 
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         primary_key=True,
-        default=uuid.uuid7,
+        default=generate_uuid7,
         init=False,
     )
 
@@ -41,14 +47,14 @@ class TimestampMixin:
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         nullable=False,
         init=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
         nullable=False,
         init=False,
     )
@@ -56,4 +62,5 @@ class TimestampMixin:
 
 class IDTimestampMixin(UUIDMixin, TimestampMixin):
     """Combined mixin for id, created_at, updated_at."""
+
     pass

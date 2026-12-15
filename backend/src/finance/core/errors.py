@@ -3,7 +3,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import ValidationError as PydanticValidationError
 
 from finance.core.logging import get_logger
 
@@ -27,33 +27,45 @@ class AppError(Exception):
         super().__init__(message)
 
 
-class ValidationError(AppError):
-    def __init__(self, message: str = "Validation error", details: list[dict[str, Any]] | None = None) -> None:
+class AppValidationError(AppError):
+    def __init__(
+        self, message: str = "Validation error", details: list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", message, details)
 
 
 class Unauthorized(AppError):
-    def __init__(self, message: str = "Unauthorized", details: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self, message: str = "Unauthorized", details: list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(status.HTTP_401_UNAUTHORIZED, "UNAUTHORIZED", message, details)
 
 
 class Forbidden(AppError):
-    def __init__(self, message: str = "Forbidden", details: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self, message: str = "Forbidden", details: list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(status.HTTP_403_FORBIDDEN, "FORBIDDEN", message, details)
 
 
 class NotFound(AppError):
-    def __init__(self, message: str = "Not found", details: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self, message: str = "Not found", details: list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(status.HTTP_404_NOT_FOUND, "NOT_FOUND", message, details)
 
 
 class Conflict(AppError):
-    def __init__(self, message: str = "Conflict", details: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self, message: str = "Conflict", details: list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(status.HTTP_409_CONFLICT, "CONFLICT", message, details)
 
 
 class InternalError(AppError):
-    def __init__(self, message: str = "Internal server error", details: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self, message: str = "Internal server error", details: list[dict[str, Any]] | None = None
+    ) -> None:
         super().__init__(status.HTTP_500_INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", message, details)
 
 
@@ -80,25 +92,33 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
         for error in exc.errors()
     ]
     logger.warning("validation_error", details=details)
-    return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Validation error", details)
+    return _error_response(
+        status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Validation error", details
+    )
 
 
-async def pydantic_validation_error_handler(_: Request, exc: ValidationError) -> JSONResponse:
+async def pydantic_validation_error_handler(
+    _: Request, exc: PydanticValidationError
+) -> JSONResponse:
     details = [
         {"field": ".".join(str(x) for x in error["loc"]), "issue": error["msg"]}
         for error in exc.errors()
     ]
     logger.warning("pydantic_validation_error", details=details)
-    return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Validation error", details)
+    return _error_response(
+        status.HTTP_422_UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Validation error", details
+    )
 
 
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception("unhandled_error", path=request.url.path, error=str(exc))
-    return _error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error")
+    logger.error("unhandled_error", path=request.url.path, error=str(exc))
+    return _error_response(
+        status.HTTP_500_INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error"
+    )
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(AppError, app_error_handler)
-    app.add_exception_handler(RequestValidationError, validation_error_handler)
-    app.add_exception_handler(ValidationError, pydantic_validation_error_handler)
+    app.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(PydanticValidationError, pydantic_validation_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, unhandled_error_handler)

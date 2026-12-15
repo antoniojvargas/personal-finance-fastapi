@@ -1,17 +1,11 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, Query
 
 from finance.core.logging import get_logger
-from finance.db.engine import get_session
 from finance.modules.reports.schemas import (
-    CashflowReportRequest,
     CashflowReportResponse,
-    CashflowMonth,
-    SpendingReportRequest,
     SpendingReportResponse,
-    SpendingReportItem,
 )
 
 logger = get_logger(__name__)
@@ -21,6 +15,7 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 async def get_current_user_id() -> UUID:
     from uuid import uuid4
+
     return uuid4()
 
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
@@ -48,9 +48,9 @@ class AuthRepository:
             .where(
                 LoginToken.token_hash == token_hash,
                 LoginToken.used_at.is_(None),
-                LoginToken.expires_at > datetime.now(timezone.utc),
+                LoginToken.expires_at > datetime.now(UTC),
             )
-            .values(used_at=datetime.now(timezone.utc))
+            .values(used_at=datetime.now(UTC))
             .returning(LoginToken)
         )
         result = await self.session.execute(stmt)
@@ -79,7 +79,7 @@ class AuthRepository:
         stmt = select(Session).where(
             Session.session_hash == session_hash,
             Session.revoked_at.is_(None),
-            Session.expires_at > datetime.now(timezone.utc),
+            Session.expires_at > datetime.now(UTC),
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -88,7 +88,7 @@ class AuthRepository:
         stmt = (
             update(Session)
             .where(Session.session_hash == session_hash, Session.revoked_at.is_(None))
-            .values(revoked_at=datetime.now(timezone.utc))
+            .values(revoked_at=datetime.now(UTC))
         )
         result = await self.session.execute(stmt)
         return result.rowcount > 0
@@ -97,17 +97,17 @@ class AuthRepository:
         stmt = (
             update(Session)
             .where(Session.user_id == user_id, Session.revoked_at.is_(None))
-            .values(revoked_at=datetime.now(timezone.utc))
+            .values(revoked_at=datetime.now(UTC))
         )
         result = await self.session.execute(stmt)
         return result.rowcount
 
     async def delete_expired_sessions(self) -> int:
-        stmt = delete(Session).where(Session.expires_at <= datetime.now(timezone.utc))
+        stmt = delete(Session).where(Session.expires_at <= datetime.now(UTC))
         result = await self.session.execute(stmt)
         return result.rowcount
 
     async def delete_expired_login_tokens(self) -> int:
-        stmt = delete(LoginToken).where(LoginToken.expires_at <= datetime.now(timezone.utc))
+        stmt = delete(LoginToken).where(LoginToken.expires_at <= datetime.now(UTC))
         result = await self.session.execute(stmt)
         return result.rowcount

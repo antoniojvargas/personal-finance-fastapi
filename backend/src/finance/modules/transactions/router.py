@@ -47,6 +47,7 @@ def get_transaction_service(session: AsyncSession = Depends(get_session)) -> Tra
 
 async def get_current_user_id() -> UUID:
     from uuid import uuid4
+
     return uuid4()
 
 
@@ -58,7 +59,13 @@ async def create_transaction(
 ) -> TransactionOut:
     booked_on = date.fromisoformat(data.booked_on)
     txn = await service.create_transaction(
-        user_id, data.account_id, booked_on, data.amount_minor, data.description, data.category_id, data.notes
+        user_id,
+        data.account_id,
+        booked_on,
+        data.amount_minor,
+        data.description,
+        data.category_id,
+        data.notes,
     )
     return TransactionOut(
         id=str(txn.id),
@@ -132,7 +139,15 @@ async def list_transactions(
     to_date_obj = date.fromisoformat(to_date) if to_date else None
 
     transactions, next_cursor = await service.list_transactions(
-        user_id, account_id, category_id, from_date_obj, to_date_obj, q, uncategorized, cursor, limit
+        user_id,
+        account_id,
+        category_id,
+        from_date_obj,
+        to_date_obj,
+        q,
+        uncategorized,
+        cursor,
+        limit,
     )
 
     result = []
@@ -188,7 +203,13 @@ async def update_transaction(
 ) -> TransactionOut:
     booked_on = date.fromisoformat(data.booked_on) if data.booked_on else None
     txn = await service.update_transaction(
-        txn_id, user_id, booked_on, data.amount_minor, data.description, data.category_id, data.notes
+        txn_id,
+        user_id,
+        booked_on,
+        data.amount_minor,
+        data.description,
+        data.category_id,
+        data.notes,
     )
     return TransactionOut(
         id=str(txn.id),

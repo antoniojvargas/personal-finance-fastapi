@@ -1,5 +1,5 @@
 import base64
-from datetime import date, datetime, timezone
+from datetime import date
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -66,6 +66,7 @@ class TransactionRepository:
         notes: str | None = None,
     ) -> tuple[Transaction, Transaction]:
         import uuid
+
         transfer_id = transfer_id or uuid.uuid4()
 
         from_txn = Transaction(
@@ -183,7 +184,9 @@ class TransactionRepository:
         # If part of a transfer, delete both
         txn = await self.get_by_id(txn_id, user_id)
         if txn and txn.transfer_id:
-            stmt = delete(Transaction).where(Transaction.transfer_id == txn.transfer_id, Transaction.user_id == user_id)
+            stmt = delete(Transaction).where(
+                Transaction.transfer_id == txn.transfer_id, Transaction.user_id == user_id
+            )
             result = await self.session.execute(stmt)
             return result.rowcount > 0
 

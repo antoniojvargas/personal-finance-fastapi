@@ -1,7 +1,7 @@
 from datetime import date
 from uuid import UUID
 
-from finance.core.errors import Conflict, NotFound, ValidationError
+from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
 from finance.modules.accounts.repository import AccountRepository
 from finance.modules.categories.repository import CategoryRepository
@@ -48,7 +48,15 @@ class TransactionService:
                 raise ValidationError("Income category cannot have negative amount")
 
         txn = await self.repository.create(
-            user_id, account_id, booked_on, amount_minor, description, category_id, None, None, notes
+            user_id,
+            account_id,
+            booked_on,
+            amount_minor,
+            description,
+            category_id,
+            None,
+            None,
+            notes,
         )
         logger.info("transaction_created", transaction_id=str(txn.id), user_id=str(user_id))
         return txn

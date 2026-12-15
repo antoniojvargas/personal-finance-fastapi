@@ -1,8 +1,12 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from finance.core.config import get_settings
 
@@ -43,12 +47,14 @@ def init_db() -> None:
 def get_engine() -> AsyncEngine:
     if _engine is None:
         init_db()
+    assert _engine is not None
     return _engine
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
     if _session_factory is None:
         init_db()
+    assert _session_factory is not None
     return _session_factory
 
 

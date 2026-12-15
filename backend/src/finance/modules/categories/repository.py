@@ -10,7 +10,9 @@ class CategoryRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create(self, user_id: UUID, name: str, kind: str, parent_id: UUID | None = None) -> Category:
+    async def create(
+        self, user_id: UUID, name: str, kind: str, parent_id: UUID | None = None
+    ) -> Category:
         category = Category(user_id=user_id, name=name, kind=kind, parent_id=parent_id)
         self.session.add(category)
         await self.session.flush()

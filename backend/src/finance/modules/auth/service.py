@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from finance.core.config import get_settings
@@ -16,21 +16,19 @@ class AuthService:
         self.settings = get_settings()
 
     async def request_magic_link(self, email: str) -> None:
-        """Request a magic link for the given email. Always returns success to avoid user enumeration."""
+        """Request a magic link. Always returns success to avoid user enumeration."""
         user = await self.repository.get_user_by_email(email)
 
         if user is None:
             user = await self.repository.create_user(
                 email=email,
-                display_name=email.split("@")[0],
+                display_name=email.split("@", maxsplit=1)[0],
             )
             logger.info("user_created_via_magic_link", user_id=str(user.id), email=email)
 
         token = generate_token(32)
         token_hash = hash_token(token)
-        expires_at = datetime.now(timezone.utc) + timedelta(
-            minutes=self.settings.magic_link_ttl_minutes
-        )
+        expires_at = datetime.now(UTC) + timedelta(minutes=self.settings.magic_link_ttl_minutes)
 
         await self.repository.create_login_token(user.id, token_hash, expires_at)
 
@@ -48,7 +46,7 @@ class AuthService:
 
         session_id = generate_token(32)
         session_hash = hash_session_id(session_id)
-        expires_at = datetime.now(timezone.utc) + timedelta(days=self.settings.session_ttl_days)
+        expires_at = datetime.now(UTC) + timedelta(days=self.settings.session_ttl_days)
 
         await self.repository.create_session(login_token.user_id, session_hash, expires_at)
 

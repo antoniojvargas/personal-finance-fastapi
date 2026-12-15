@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -12,8 +12,12 @@ class BudgetRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create(self, user_id: UUID, category_id: UUID, month: date, limit_minor: int) -> Budget:
-        budget = Budget(user_id=user_id, category_id=category_id, month=month, limit_minor=limit_minor)
+    async def create(
+        self, user_id: UUID, category_id: UUID, month: date, limit_minor: int
+    ) -> Budget:
+        budget = Budget(
+            user_id=user_id, category_id=category_id, month=month, limit_minor=limit_minor
+        )
         self.session.add(budget)
         await self.session.flush()
         return budget

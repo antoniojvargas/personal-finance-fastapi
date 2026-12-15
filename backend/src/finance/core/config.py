@@ -41,8 +41,12 @@ class Settings(BaseSettings):
 
     # Magic link
     magic_link_ttl_minutes: int = Field(default=15, validation_alias="MAGIC_LINK_TTL_MINUTES")
-    magic_link_rate_limit_per_email_per_hour: int = Field(default=5, validation_alias="MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR")
-    magic_link_rate_limit_per_ip_per_hour: int = Field(default=20, validation_alias="MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR")
+    magic_link_rate_limit_per_email_per_hour: int = Field(
+        default=5, validation_alias="MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR"
+    )
+    magic_link_rate_limit_per_ip_per_hour: int = Field(
+        default=20, validation_alias="MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR"
+    )
 
     # Session
     session_ttl_days: int = Field(default=30, validation_alias="SESSION_TTL_DAYS")
@@ -61,7 +65,7 @@ class Settings(BaseSettings):
             raise ValueError("APP_ENV must be one of: development, staging, production, test")
         return v
 
-    def _resolve_file_secret(self, value: str | None, file_value: str | None) -> str:
+    def _resolve_file_secret(self, value: str | None, file_value: str | None) -> str | None:
         """File-based secret takes precedence if both are set."""
         if file_value:
             path = Path(file_value)
@@ -72,19 +76,27 @@ class Settings(BaseSettings):
 
     @property
     def resolved_database_url(self) -> str:
-        return self._resolve_file_secret(self.database_url, self.database_url_file)
+        result = self._resolve_file_secret(self.database_url, self.database_url_file)
+        assert result is not None
+        return result
 
     @property
     def resolved_redis_url(self) -> str:
-        return self._resolve_file_secret(self.redis_url, self.redis_url_file)
+        result = self._resolve_file_secret(self.redis_url, self.redis_url_file)
+        assert result is not None
+        return result
 
     @property
     def resolved_secret_key(self) -> str:
-        return self._resolve_file_secret(self.secret_key, self.secret_key_file)
+        result = self._resolve_file_secret(self.secret_key, self.secret_key_file)
+        assert result is not None
+        return result
 
     @property
     def resolved_smtp_password(self) -> str:
-        return self._resolve_file_secret(self.smtp_password, self.smtp_password_file)
+        result = self._resolve_file_secret(self.smtp_password, self.smtp_password_file)
+        assert result is not None
+        return result
 
     @property
     def is_production(self) -> bool:

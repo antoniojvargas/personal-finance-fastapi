@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -11,7 +11,9 @@ class AccountRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create(self, user_id: UUID, name: str, type: str, currency: str, opening_balance_minor: int = 0) -> Account:
+    async def create(
+        self, user_id: UUID, name: str, type: str, currency: str, opening_balance_minor: int = 0
+    ) -> Account:
         account = Account(
             user_id=user_id,
             name=name,
@@ -28,9 +30,7 @@ class AccountRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_by_user(
-        self, user_id: UUID, include_archived: bool = False
-    ) -> list[Account]:
+    async def list_by_user(self, user_id: UUID, include_archived: bool = False) -> list[Account]:
         stmt = select(Account).where(Account.user_id == user_id)
         if not include_archived:
             stmt = stmt.where(Account.archived_at.is_(None))
@@ -64,8 +64,10 @@ class AccountRepository:
     async def archive(self, account_id: UUID, user_id: UUID) -> bool:
         stmt = (
             update(Account)
-            .where(Account.id == account_id, Account.user_id == user_id, Account.archived_at.is_(None))
-            .values(archived_at=datetime.now(timezone.utc))
+            .where(
+                Account.id == account_id, Account.user_id == user_id, Account.archived_at.is_(None)
+            )
+            .values(archived_at=datetime.now(UTC))
         )
         result = await self.session.execute(stmt)
         return result.rowcount > 0
@@ -82,11 +84,17 @@ class AccountRepository:
     async def get_balance(self, account_id: UUID, user_id: UUID) -> int | None:
         from finance.modules.transactions.models import Transaction
 
-        stmt = select(
-            Account.opening_balance_minor + func.coalesce(func.sum(Transaction.amount_minor), 0)
-        ).select_from(Account).outerjoin(
-            Transaction, (Transaction.account_id == Account.id) & (Transaction.user_id == Account.user_id)
-        ).where(Account.id == account_id, Account.user_id == user_id)
+        stmt = (
+            select(
+                Account.opening_balance_minor + func.coalesce(func.sum(Transaction.amount_minor), 0)
+            )
+            .select_from(Account)
+            .outerjoin(
+                Transaction,
+                (Transaction.account_id == Account.id) & (Transaction.user_id == Account.user_id),
+            )
+            .where(Account.id == account_id, Account.user_id == user_id)
+        )
 
         result = await self.session.execute(stmt)
         return result.scalar()

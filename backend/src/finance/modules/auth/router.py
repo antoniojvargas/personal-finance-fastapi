@@ -4,7 +4,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finance.core.config import get_settings
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
-from finance.core.security import hash_session_id
 from finance.db.engine import get_session
 from finance.modules.auth.schemas import (
     LogoutResponse,
@@ -97,7 +96,9 @@ async def logout(
     if session:
         await auth_service.logout(session)
 
-    response.delete_cookie(key="session", path="/", httponly=True, secure=not settings.is_development)
+    response.delete_cookie(
+        key="session", path="/", httponly=True, secure=not settings.is_development
+    )
     return LogoutResponse()
 
 
@@ -109,5 +110,7 @@ async def logout_all(
 ) -> LogoutResponse:
     await auth_service.logout_all(user_id)
 
-    response.delete_cookie(key="session", path="/", httponly=True, secure=not settings.is_development)
+    response.delete_cookie(
+        key="session", path="/", httponly=True, secure=not settings.is_development
+    )
     return LogoutResponse()

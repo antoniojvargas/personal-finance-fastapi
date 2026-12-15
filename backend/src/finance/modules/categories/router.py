@@ -5,7 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.logging import get_logger
 from finance.db.engine import get_session
-from finance.modules.categories.schemas import CategoryCreate, CategoryOut, CategoryTreeOut, CategoryUpdate
+from finance.modules.categories.schemas import (
+    CategoryCreate,
+    CategoryOut,
+    CategoryTreeOut,
+    CategoryUpdate,
+)
 from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
@@ -21,10 +26,13 @@ def get_category_service(session: AsyncSession = Depends(get_session)) -> Catego
 
 async def get_current_user_id() -> UUID:
     from uuid import uuid4
+
     return uuid4()
 
 
-def _build_tree(categories: list[CategoryOut], parent_id: UUID | None = None) -> list[CategoryTreeOut]:
+def _build_tree(
+    categories: list[CategoryOut], parent_id: UUID | None = None
+) -> list[CategoryTreeOut]:
     result = []
     for cat in categories:
         if str(cat.parent_id) == str(parent_id) if parent_id else cat.parent_id is None:

@@ -1,6 +1,6 @@
-from pydantic import BaseModel, ConfigDict, Field
-from typing import Annotated
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TransactionBase(BaseModel):
@@ -8,7 +8,9 @@ class TransactionBase(BaseModel):
 
     account_id: UUID
     booked_on: str  # ISO date string
-    amount_minor: int = Field(..., description="Signed amount in minor units (positive = income, negative = expense)")
+    amount_minor: int = Field(
+        ..., description="Signed amount in minor units (positive = income, negative = expense)"
+    )
     description: str = Field(..., min_length=1, max_length=500)
     category_id: UUID | None = None
     notes: str | None = None
@@ -65,6 +67,6 @@ class TransactionFilter(BaseModel):
     account_id: UUID | None = None
     category_id: UUID | None = None
     from_date: str | None = None  # ISO date
-    to_date: str | None = None    # ISO date
-    q: str | None = None          # Search in description
+    to_date: str | None = None  # ISO date
+    q: str | None = None  # Search in description
     uncategorized: bool | None = None

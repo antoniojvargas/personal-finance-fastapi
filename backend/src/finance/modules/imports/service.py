@@ -3,7 +3,7 @@ from uuid import UUID
 from finance.core.errors import NotFound
 from finance.core.logging import get_logger
 from finance.modules.accounts.repository import AccountRepository
-from finance.modules.imports.repository import ImportRepository, ImportStatus
+from finance.modules.imports.repository import ImportRepository
 
 logger = get_logger(__name__)
 

@@ -21,7 +21,9 @@ def _add_request_id(_: Any, __: str, event_dict: EventDict) -> EventDict:
     """Add request_id from contextvars if present."""
     import contextvars
 
-    request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+    request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+        "request_id", default=None
+    )
     request_id = request_id_var.get()
     if request_id:
         event_dict["request_id"] = request_id
@@ -72,4 +74,4 @@ def configure_logging() -> None:
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
-    return structlog.get_logger(name)
+    return structlog.get_logger(name)  # type: ignore[no-any-return]

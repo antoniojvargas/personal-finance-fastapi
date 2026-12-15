@@ -6,7 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.logging import get_logger
 from finance.db.engine import get_session
-from finance.modules.budgets.schemas import BudgetCreate, BudgetListResponse, BudgetOut, BudgetUpdate
+from finance.modules.budgets.schemas import (
+    BudgetCreate,
+    BudgetListResponse,
+    BudgetOut,
+    BudgetUpdate,
+)
 from finance.modules.budgets.service import BudgetService
 
 logger = get_logger(__name__)
@@ -23,6 +28,7 @@ def get_budget_service(session: AsyncSession = Depends(get_session)) -> BudgetSe
 
 async def get_current_user_id() -> UUID:
     from uuid import uuid4
+
     return uuid4()
 
 

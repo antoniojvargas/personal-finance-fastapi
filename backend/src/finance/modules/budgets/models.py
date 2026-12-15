@@ -1,6 +1,7 @@
 import uuid
-from datetime import date, datetime, timezone
-from sqlalchemy import Date, DateTime, ForeignKey, Index, UniqueConstraint
+from datetime import date
+
+from sqlalchemy import Date, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -11,10 +12,16 @@ class Budget(Base, IDTimestampMixin):
     __tablename__ = "budgets"
 
     user_id: Mapped[uuid.UUID] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     category_id: Mapped[uuid.UUID] = mapped_column(
-        PG_UUID(as_uuid=True), ForeignKey("categories.id", ondelete="CASCADE"), nullable=False, index=True
+        PG_UUID(as_uuid=True),
+        ForeignKey("categories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     month: Mapped[date] = mapped_column(Date, nullable=False)  # Always day 1
     limit_minor: Mapped[int] = mapped_column(nullable=False)

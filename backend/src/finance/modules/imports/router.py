@@ -22,6 +22,7 @@ def get_import_service(session: AsyncSession = Depends(get_session)) -> ImportSe
 
 async def get_current_user_id() -> UUID:
     from uuid import uuid4
+
     return uuid4()
 
 

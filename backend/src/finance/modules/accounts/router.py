@@ -1,11 +1,16 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.logging import get_logger
 from finance.db.engine import get_session
-from finance.modules.accounts.schemas import AccountCreate, AccountListResponse, AccountOut, AccountUpdate
+from finance.modules.accounts.schemas import (
+    AccountCreate,
+    AccountListResponse,
+    AccountOut,
+    AccountUpdate,
+)
 from finance.modules.accounts.service import AccountService
 
 logger = get_logger(__name__)
@@ -22,6 +27,7 @@ def get_account_service(session: AsyncSession = Depends(get_session)) -> Account
 async def get_current_user_id() -> UUID:
     # Placeholder - in real implementation, this would come from auth
     from uuid import uuid4
+
     return uuid4()
 
 

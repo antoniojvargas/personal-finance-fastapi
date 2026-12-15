@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -56,12 +55,7 @@ class ImportRepository:
         if errors is not None:
             values["errors"] = errors
 
-        stmt = (
-            update(ImportJob)
-            .where(ImportJob.id == job_id)
-            .values(**values)
-            .returning(ImportJob)
-        )
+        stmt = update(ImportJob).where(ImportJob.id == job_id).values(**values).returning(ImportJob)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 

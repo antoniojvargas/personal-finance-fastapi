@@ -1,6 +1,5 @@
 import hashlib
 import secrets
-from typing import Any
 
 from finance.core.config import get_settings
 
