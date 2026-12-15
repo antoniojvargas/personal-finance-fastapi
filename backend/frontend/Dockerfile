@@ -1,0 +1,24 @@
+# Development Dockerfile for frontend
+FROM node:22-alpine AS base
+
+# Set working directory
+WORKDIR /app
+
+# Install system dependencies
+RUN apk add --no-cache \
+    curl
+
+# Copy package files first for better layer caching
+COPY package.json package-lock.json ./
+
+# Install dependencies
+RUN npm ci
+
+# Copy application code
+COPY . .
+
+# Expose port
+EXPOSE 5173
+
+# Run with hot reload
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
