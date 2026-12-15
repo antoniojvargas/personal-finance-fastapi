@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finance.core.config import get_settings
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
+from finance.core.mail import Mailer, create_mailer
 from finance.db.engine import get_session
 from finance.modules.auth.schemas import (
     LogoutResponse,
@@ -22,10 +23,13 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 settings = get_settings()
 
 
-def get_auth_service(session: AsyncSession = Depends(get_session)) -> AuthService:
+def get_auth_service(
+    session: AsyncSession = Depends(get_session),
+    mailer: Mailer = Depends(create_mailer),
+) -> AuthService:
     from finance.modules.auth.repository import AuthRepository
 
-    return AuthService(AuthRepository(session))
+    return AuthService(AuthRepository(session), mailer)
 
 
 async def get_current_user_id(

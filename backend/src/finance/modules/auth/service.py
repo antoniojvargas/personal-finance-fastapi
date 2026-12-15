@@ -4,6 +4,7 @@ from uuid import UUID
 from finance.core.config import get_settings
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
+from finance.core.mail import Mailer, create_mailer
 from finance.core.security import generate_token, hash_session_id, hash_token
 from finance.modules.auth.repository import AuthRepository
 
@@ -11,9 +12,10 @@ logger = get_logger(__name__)
 
 
 class AuthService:
-    def __init__(self, repository: AuthRepository) -> None:
+    def __init__(self, repository: AuthRepository, mailer: Mailer | None = None) -> None:
         self.repository = repository
         self.settings = get_settings()
+        self.mailer = mailer or create_mailer()
 
     async def request_magic_link(self, email: str) -> None:
         """Request a magic link. Always returns success to avoid user enumeration."""
@@ -32,8 +34,8 @@ class AuthService:
 
         await self.repository.create_login_token(user.id, token_hash, expires_at)
 
-        # TODO: Send email via Mailer
-        logger.info("magic_link_generated", user_id=str(user.id), email=email, token=token)
+        await self.mailer.send_magic_link(email, token)
+        logger.info("magic_link_sent", user_id=str(user.id), email=email)
 
     async def verify_magic_link(self, token: str) -> tuple[UUID, str]:
         """Verify a magic link token and create a session. Returns (user_id, session_id)."""
