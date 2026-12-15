@@ -67,42 +67,68 @@ backend/src/finance/
 #### Flow
 
 ```
-┌─────────┐     POST /auth/magic-link     ┌─────────────┐
-│  SPA    │ ─────────────────────────────▶ │   Backend   │
-│         │  { "email": "user@domain" }   │             │
-└─────────┘                                 └──────┬──────┘
-                                                   │
-                            (always same response) │
-                                                   ▼
-                        ┌─────────────────────────────────────┐
-                        │  1. Lookup user by email            │
-                        │  2. Generate 32-byte random token   │
-                        │  3. Store SHA256(token) + metadata  │
-                        │     in login_tokens table           │
-                        │  4. Send email with magic link      │
-                        │     containing PLAIN token          │
-                        │  5. Return 200 OK regardless of     │
-                        │     whether email exists            │
-                        └─────────────────────────────────────┘
-                                                   │
-                                                   ▼
-┌─────────┐     GET /auth/verify?token=...      ┌─────────────┐
-│  User   │ ─────────────────────────────────────▶ │   Backend   │
-│ clicks  │     (via email link)                  │             │
+┌─────────┐     POST /api/auth/magic-link     ┌─────────────┐
+│  SPA    │ ─────────────────────────────────▶ │   Backend   │
+│         │  { "email": "user@domain" }       │             │
+└─────────┘                                    └──────┬──────┘
+                                                      │
+                               (always same response) │
+                                                      ▼
+                              ┌─────────────────────────────────────┐
+                              │  1. Lookup user by email            │
+                              │  2. Generate 32-byte random token   │
+                              │  3. Store SHA256(token) + metadata  │
+                              │     in login_tokens table           │
+                              │  4. Send email with magic link      │
+                              │     containing PLAIN token          │
+                              │  5. Return 202 Accepted regardless  │
+                              │     whether email exists            │
+                              └─────────────────────────────────────┘
+                                                      │
+                                                      ▼
+┌─────────┐     Email with link:                    ┌─────────────┐
+│  User   │  {FRONTEND_URL}/auth/verify?token=...   │   Browser   │
+│ clicks  │ ──────────────────────────────────────▶ │             │
 └─────────┘                                       └──────┬──────┘
                                                           │
-                         ┌────────────────────────────────┘
-                         ▼
-         ┌─────────────────────────────────────────────┐
-         │  1. Hash token → SHA256                     │
-         │  2. Lookup login_tokens by hash             │
-         │  3. Validate: not used, not expired (15m)   │
-         │  4. Mark token as used (single-use)         │
-         │  5. Create session in Redis (30d TTL)       │
-         │  6. Set HttpOnly cookie with session_id     │
-         │  7. Redirect to app (or return JSON for SPA)│
-         └─────────────────────────────────────────────┘
+                                        ┌─────────────────┘
+                                        ▼
+                          ┌─────────────────────────────────────────┐
+                          │  SPA loads, extracts token from URL     │
+                          │  POST /api/auth/verify { "token": "..." }│
+                          │  ─────────────────────────────────────▶  │
+                          │                                         │
+                          │  Backend:                                │
+                          │  1. Hash token → SHA256                 │
+                          │  2. Atomic UPDATE login_tokens          │
+                          │     SET used_at = now()                 │
+                          │     WHERE token_hash = ?                │
+                          │       AND used_at IS NULL               │
+                          │       AND expires_at > now()            │
+                          │     RETURNING *                         │
+                          │  3. If no row → 401 Invalid/expired     │
+                          │  4. Create session in Redis (30d TTL)   │
+                          │  5. Set HttpOnly cookie with session_id │
+                          │  6. Return 200 { "message": "Login..." }│
+                          └─────────────────────────────────────────┘
 ```
+
+**Why POST from SPA, not GET from email link?**
+
+The magic link email contains a GET link (e.g., `https://app.example.com/auth/verify?token=abc123`) because that's what users expect — they click a link. However, **the actual verification is a POST from the SPA**, not a direct GET to the backend. Here's why:
+
+| Threat | GET direct to backend | POST from SPA |
+|--------|----------------------|---------------|
+| **Email security scanners** (Microsoft Defender, Proofpoint, Google, corporate gateways) | ✅ **Follow GET links** to scan for malware/phishing — would consume the single-use token, invalidating it before the user clicks | ❌ **Do not POST** — scanners only follow GET links |
+| **Email client previews/prefetch** (Outlook, Gmail, Apple Mail) | ✅ May prefetch GET links for preview | ❌ Never POST |
+| **Browser prefetch/prerender** | ✅ May speculatively fetch GET | ❌ Never POST |
+| **Accidental double-click** | ⚠️ Could send two GETs (race condition) | ✅ SPA can disable button after first click |
+| **Referer header leakage** | ⚠️ Token in URL sent to third-party resources on page | ✅ Token in POST body, not URL |
+
+**Implementation**: The email link points to the **frontend** (`{FRONTEND_URL}/auth/verify?token=...`). The SPA loads, reads the token from `window.location.search`, then calls `POST /api/auth/verify` with JSON `{ "token": "..." }`. This ensures:
+- Token consumed only when user *intentionally* completes the flow in the app
+- Atomic `UPDATE ... WHERE used_at IS NULL AND expires_at > now() RETURNING` prevents race conditions (two simultaneous POSTs → only one succeeds)
+- Token never appears in backend access logs (not in URL)
 
 #### Security Decisions
 
