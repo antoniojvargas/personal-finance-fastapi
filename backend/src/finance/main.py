@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from finance.core.config import get_settings
 from finance.core.errors import register_error_handlers
 from finance.core.logging import configure_logging, get_logger
+from finance.core.middleware import add_request_id_middleware
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -42,6 +43,9 @@ def create_app() -> FastAPI:
         redoc_url="/api/redoc" if not settings.is_production else None,
         openapi_url="/api/openapi.json" if not settings.is_production else None,
     )
+
+    # Request ID middleware (must be first to capture all requests)
+    app.add_middleware(add_request_id_middleware)
 
     # CORS
     app.add_middleware(
