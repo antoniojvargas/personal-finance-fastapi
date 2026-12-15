@@ -1,0 +1,72 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+*.cover
+*.py,cover
+.tox/
+.nox/
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.lintstagedrc
+.eslintcache
+*.tsbuildinfo
+dist/
+build/
+*.local
+
+# Playwright
+playwright-report/
+test-results/
+blob-report/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Entorno / secretos
+.env
+.env.local
+.env.*.local
+*.pem
+secrets/
+*.key
+*.crt
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Docker
+.docker/
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
