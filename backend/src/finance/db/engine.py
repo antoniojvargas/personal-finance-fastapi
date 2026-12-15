@@ -59,7 +59,13 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """Dependency that provides a database session per request."""
+    """
+    Dependency that provides a database session per request.
+
+    The session is committed at the end of the request or rolled back on error.
+    Services MUST NEVER call commit() or rollback() - this is handled by the
+    dependency to ensure proper transaction boundaries at the HTTP layer.
+    """
     session_factory = get_session_factory()
     async with session_factory() as session:
         try:

@@ -122,3 +122,16 @@ All errors return consistent envelope:
 - Request ID via middleware (`X-Request-Id`)
 - Sensitive fields (cookies, auth headers, passwords) redacted
 - Access log never includes `Cookie`, `Set-Cookie`, `Authorization`
+
+## Migrations (Alembic)
+
+- Async mode with `async_engine_from_config` for online migrations
+- Autogenerate uses sync connection (psycopg2) for metadata inspection
+- **CRITICAL**: Never version autogenerate output without manual review
+  - Check all column types, constraints, indexes
+  - Verify CHECK constraints are preserved (e.g., `month` day 1, account type enum)
+  - Confirm ON DELETE CASCADE/SET NULL on foreign keys
+  - Verify partial indexes and unique constraints
+  - Ensure naming convention produces stable constraint names
+  - Review CHECK constraints for correctness (e.g., `month` day 1, match_type enum)
+  - The autogenerate plugin is a starting point, not a finished migration
