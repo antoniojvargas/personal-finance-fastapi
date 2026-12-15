@@ -25,6 +25,7 @@ dependencies = [
     "jinja2>=3.1.0",
     "email-validator>=2.1.0",
     "greenlet>=3.5.6",
+    "psycopg2-binary>=2.9.13",
 ]
 
 [project.optional-dependencies]
@@ -97,7 +98,7 @@ ignore = [
     "PLR2004", # magic value (32 char secret key)
     "ASYNC109", # timeout parameter name (we use asyncio.timeout internally)
 ]
-per-file-ignores = { "tests/*" = ["S101", "S105", "ARG001", "ARG002", "PLW0603"], "scripts/*" = ["S101", "ARG001"] }
+per-file-ignores = { "tests/*" = ["S101", "S105", "ARG001", "ARG002", "PLW0603"], "scripts/*" = ["S101", "ARG001"], "alembic/versions/*" = ["E501"] }
 
 [tool.ruff.format]
 quote-style = "double"

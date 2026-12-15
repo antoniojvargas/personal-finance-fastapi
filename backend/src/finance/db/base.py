@@ -54,7 +54,7 @@ def generate_uuid7() -> uuid.UUID:
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
-
+    
     @declared_attr.directive
     def __tablename__(cls) -> str:
         return cls.__name__.lower()
@@ -67,7 +67,6 @@ class UUIDMixin:
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=generate_uuid7,
-        init=False,
     )
 
 
@@ -78,14 +77,12 @@ class TimestampMixin:
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
         nullable=False,
-        init=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
         nullable=False,
-        init=False,
     )
 
 
