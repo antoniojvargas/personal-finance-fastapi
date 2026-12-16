@@ -64,6 +64,10 @@ class Settings(BaseModel):
     # Session
     session_ttl_days: int = Field(default=30)
 
+    # CSV Import
+    import_upload_dir: str = Field(default="/data/uploads")
+    import_max_file_size_mb: int = Field(default=5)
+
     @property
     def resolved_database_url(self) -> str:
         return self.database_url

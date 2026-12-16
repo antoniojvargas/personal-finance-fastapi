@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -15,6 +17,13 @@ class ImportPreviewResponse(BaseModel):
     headers: list[str]
     rows: list[list[str]]
     suggested_mapping: dict[str, str]
+
+
+class ImportCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: UUID
+    mapping: dict[str, str]
 
 
 class ImportCreateResponse(BaseModel):
@@ -35,8 +44,8 @@ class ImportStatusResponse(BaseModel):
     processed: int
     inserted: int
     duplicates: int
-    errors: dict
-    mapping: dict
+    errors: dict[str, str]
+    mapping: dict[str, str]
     file_path: str | None
     created_at: str
     updated_at: str
