@@ -27,6 +27,7 @@ class BudgetOut(BaseModel):
     id: str
     user_id: str
     category_id: str
+    category_name: str
     month: str
     limit_minor: int
     spent_minor: int = 0

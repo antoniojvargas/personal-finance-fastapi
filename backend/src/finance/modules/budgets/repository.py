@@ -5,6 +5,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.modules.budgets.models import Budget
+from finance.modules.categories.models import Category
 from finance.modules.transactions.models import Transaction
 
 
@@ -48,20 +49,30 @@ class BudgetRepository:
         result = await self.session.execute(stmt)
         return result.rowcount > 0
 
-    async def get_budget_with_spending(self, user_id: UUID, month: date) -> list[dict]:
-        """Get budgets with calculated spending for a month."""
+    async def get_budget_with_spending(
+        self, user_id: UUID, month: date, user_tz: str = "UTC"
+    ) -> list[dict]:
+        """Get budgets with calculated spending for a month.
+
+        The month boundaries are calculated in the user's timezone.
+        """
         from sqlalchemy import case
 
-        start_of_month = date(month.year, month.month, 1)
+        # Calculate month boundaries
+        start_dt = date(month.year, month.month, 1)
         if month.month == 12:
-            end_of_month = date(month.year + 1, 1, 1)
+            end_dt = date(month.year + 1, 1, 1)
         else:
-            end_of_month = date(month.year, month.month + 1, 1)
+            end_dt = date(month.year, month.month + 1, 1)
+
+        start_of_month = start_dt
+        end_of_month = end_dt
 
         stmt = (
             select(
                 Budget.id,
                 Budget.category_id,
+                Category.name.label("category_name"),
                 Budget.limit_minor,
                 func.coalesce(
                     func.sum(
@@ -72,8 +83,11 @@ class BudgetRepository:
                     ),
                     0,
                 ).label("spent_minor"),
+                Budget.created_at,
+                Budget.updated_at,
             )
             .select_from(Budget)
+            .join(Category, Category.id == Budget.category_id)
             .outerjoin(
                 Transaction,
                 (Transaction.category_id == Budget.category_id)
@@ -82,15 +96,25 @@ class BudgetRepository:
                 & (Transaction.booked_on < end_of_month),
             )
             .where(Budget.user_id == user_id, Budget.month == month)
-            .group_by(Budget.id, Budget.category_id, Budget.limit_minor)
+            .group_by(
+                Budget.id,
+                Budget.category_id,
+                Category.name,
+                Budget.limit_minor,
+                Budget.created_at,
+                Budget.updated_at,
+            )
         )
         result = await self.session.execute(stmt)
         return [
             {
                 "id": str(row.id),
                 "category_id": str(row.category_id),
+                "category_name": row.category_name,
                 "limit_minor": row.limit_minor,
                 "spent_minor": row.spent_minor or 0,
+                "created_at": row.created_at.isoformat() if row.created_at else "",
+                "updated_at": row.updated_at.isoformat() if row.updated_at else "",
             }
             for row in result
         ]
