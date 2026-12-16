@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from finance.modules.transactions.models import Transaction
 
@@ -63,11 +64,17 @@ class TransferRepository:
         )
         self.session.add_all([from_txn, to_txn])
         await self.session.flush()
+
+        # Refresh with account relationship loaded
+        await self.session.refresh(from_txn, attribute_names=["account"])
+        await self.session.refresh(to_txn, attribute_names=["account"])
         return from_txn, to_txn
 
     async def get_by_transfer_id(self, transfer_id: UUID, user_id: UUID) -> list[Transaction]:
-        stmt = select(Transaction).where(
-            Transaction.transfer_id == transfer_id, Transaction.user_id == user_id
+        stmt = (
+            select(Transaction)
+            .options(selectinload(Transaction.account))
+            .where(Transaction.transfer_id == transfer_id, Transaction.user_id == user_id)
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -86,10 +93,45 @@ class TransferRepository:
         """List transfers as pairs of transactions grouped by transfer_id."""
 
         # Base query for "from" transactions (negative amounts)
+        # Use ROW_NUMBER to get one "from" transaction per transfer_id
+        from sqlalchemy import func
+        from sqlalchemy import select as sql_select
+
+        # Subquery to get one "from" transaction per transfer_id
+        # using ROW_NUMBER partitioned by transfer_id
+        from_subquery = (
+            sql_select(
+                Transaction.id,
+                Transaction.user_id,
+                Transaction.account_id,
+                Transaction.booked_on,
+                Transaction.amount_minor,
+                Transaction.description,
+                Transaction.category_id,
+                Transaction.transfer_id,
+                Transaction.transfer_id,
+                Transaction.notes,
+                Transaction.created_at,
+                Transaction.updated_at,
+                func.row_number()
+                .over(
+                    partition_by=Transaction.transfer_id,
+                    order_by=Transaction.booked_on.desc(),
+                )
+                .label("rn"),
+            )
+            .where(Transaction.user_id == user_id, Transaction.amount_minor < 0)
+            .subquery()
+        )
+
         base_stmt = (
             select(Transaction)
-            .where(Transaction.user_id == user_id, Transaction.amount_minor < 0)
-            .distinct(Transaction.transfer_id)
+            .options(selectinload(Transaction.account))
+            .where(
+                Transaction.id.in_(
+                    select(from_subquery.c.id).where(from_subquery.c.rn == 1)
+                )
+            )
         )
 
         if account_id:
@@ -124,23 +166,29 @@ class TransferRepository:
                 )
 
         base_stmt = base_stmt.order_by(
-            Transaction.booked_on.desc(), Transaction.transfer_id.desc()
+            Transaction.booked_on.desc(), Transaction.transfer_id.desc(), Transaction.id.desc()
         ).limit(limit + 1)
         result = await self.session.execute(base_stmt)
         from_transactions = list(result.scalars().all())
 
         next_cursor = None
         if len(from_transactions) > limit:
-            next_txn = from_transactions.pop()
+            # Cursor should point to the last item of the page (index limit-1), not the extra item
+            next_txn = from_transactions[limit - 1]
             next_cursor = self._encode_cursor(next_txn.booked_on, next_txn.transfer_id)
+            from_transactions = from_transactions[:limit]
 
         # For each from_transaction, get the matching to_transaction
         transfers = []
         for from_txn in from_transactions:
-            to_stmt = select(Transaction).where(
-                Transaction.transfer_id == from_txn.transfer_id,
-                Transaction.user_id == user_id,
-                Transaction.amount_minor > 0,
+            to_stmt = (
+                select(Transaction)
+                .options(selectinload(Transaction.account))
+                .where(
+                    Transaction.transfer_id == from_txn.transfer_id,
+                    Transaction.user_id == user_id,
+                    Transaction.amount_minor > 0,
+                )
             )
             to_result = await self.session.execute(to_stmt)
             to_txn = to_result.scalar_one_or_none()

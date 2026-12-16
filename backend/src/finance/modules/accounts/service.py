@@ -2,6 +2,7 @@ from uuid import UUID
 
 from finance.core.errors import Conflict, NotFound
 from finance.core.logging import get_logger
+from finance.modules.accounts.models import Account
 from finance.modules.accounts.repository import AccountRepository
 
 logger = get_logger(__name__)
@@ -32,6 +33,17 @@ class AccountService:
 
     async def list_accounts(self, user_id: UUID, include_archived: bool = False):
         return await self.repository.list_by_user_with_balances(user_id, include_archived)
+
+    async def list_accounts_paginated(
+        self,
+        user_id: UUID,
+        include_archived: bool = False,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[tuple[Account, int]], str | None]:
+        return await self.repository.list_by_user_with_balances_paginated(
+            user_id, include_archived, cursor, limit
+        )
 
     async def update_account(
         self,

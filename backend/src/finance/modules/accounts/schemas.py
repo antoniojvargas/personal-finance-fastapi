@@ -42,3 +42,4 @@ class AccountListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     accounts: list[AccountOut]
+    next_cursor: str | None = None

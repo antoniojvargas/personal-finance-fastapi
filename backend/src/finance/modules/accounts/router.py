@@ -52,10 +52,14 @@ async def create_account(
 @router.get("", response_model=AccountListResponse)
 async def list_accounts(
     include_archived: bool = Query(False),
+    cursor: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
     user=Depends(get_current_user),
     service: AccountService = Depends(get_account_service),
 ) -> AccountListResponse:
-    accounts_with_balances = await service.list_accounts(user.id, include_archived)
+    accounts_with_balances, next_cursor = await service.list_accounts_paginated(
+        user.id, include_archived, cursor, limit
+    )
     result = []
     for account, balance in accounts_with_balances:
         result.append(
@@ -72,7 +76,7 @@ async def list_accounts(
                 updated_at=account.updated_at.isoformat(),
             )
         )
-    return AccountListResponse(accounts=result)
+    return AccountListResponse(accounts=result, next_cursor=next_cursor)
 
 
 @router.get("/{account_id}", response_model=AccountOut)

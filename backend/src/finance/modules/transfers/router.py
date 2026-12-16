@@ -12,6 +12,7 @@ from finance.modules.transfers.schemas import (
     TransferCreate,
     TransferListResponse,
     TransferOut,
+    TransferTransactionOut,
     TransferUpdate,
 )
 from finance.modules.transfers.service import TransferService

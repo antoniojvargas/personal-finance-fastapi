@@ -141,8 +141,10 @@ class TransactionRepository:
 
         next_cursor = None
         if len(transactions) > limit:
-            next_txn = transactions.pop()
+            # Cursor should point to the last item of the page (index limit-1), not the extra item
+            next_txn = transactions[limit - 1]
             next_cursor = self._encode_cursor(next_txn.booked_on, next_txn.id)
+            transactions = transactions[:limit]
 
         return transactions, next_cursor
 
