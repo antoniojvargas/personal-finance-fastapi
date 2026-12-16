@@ -21,6 +21,7 @@ from finance.modules.categories.router import router as categories_router
 from finance.modules.imports.router import router as imports_router
 from finance.modules.reports.router import router as reports_router
 from finance.modules.transactions.router import router as transactions_router
+from finance.modules.transfers.router import router as transfers_router
 
 
 @asynccontextmanager
@@ -86,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(accounts_router)
     app.include_router(transactions_router)
+    app.include_router(transfers_router)
     app.include_router(categories_router)
     app.include_router(budgets_router)
     app.include_router(imports_router)
