@@ -41,6 +41,7 @@ class CashflowMonth(BaseModel):
     income_minor: int
     expense_minor: int
     net_minor: int
+    currency: str
 
 
 class CashflowReportResponse(BaseModel):

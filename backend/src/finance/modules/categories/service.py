@@ -1,9 +1,15 @@
 from uuid import UUID
 
-from finance.core.errors import NotFound
+from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
 from finance.modules.categories.models import CategoryKind
 from finance.modules.categories.repository import CategoryRepository
+from finance.modules.categories.rule_engine import (
+    Rule,
+    RuleEngine,
+    RuleValidationError,
+    validate_rule,
+)
 
 logger = get_logger(__name__)
 
@@ -126,3 +132,115 @@ class CategoryService:
 
         logger.info("default_categories_created", user_id=str(user_id), count=len(created))
         return created
+
+    # CategoryRule methods
+    async def create_rule(
+        self,
+        user_id: UUID,
+        pattern: str,
+        match_type: str,
+        category_id: UUID,
+        priority: int = 0,
+    ):
+        # Validate category exists and belongs to user
+        category = await self.repository.get_by_id(category_id, user_id)
+        if not category:
+            raise NotFound("Category not found")
+        
+        # Validate rule pattern
+        try:
+            validate_rule(pattern, match_type)
+        except RuleValidationError as e:
+            raise ValidationError(str(e)) from e
+        
+        rule = await self.repository.create_rule(
+            user_id, pattern, match_type, category_id, priority
+        )
+        logger.info("rule_created", rule_id=str(rule.id), user_id=str(user_id))
+        return rule
+
+    async def get_rule(self, rule_id: UUID, user_id: UUID):
+        rule = await self.repository.get_rule_by_id(rule_id, user_id)
+        if not rule:
+            raise NotFound("Rule not found")
+        return rule
+
+    async def list_rules(self, user_id: UUID):
+        return await self.repository.list_rules_by_user(user_id)
+
+    async def update_rule(
+        self,
+        rule_id: UUID,
+        user_id: UUID,
+        pattern: str | None = None,
+        match_type: str | None = None,
+        category_id: UUID | None = None,
+        priority: int | None = None,
+    ):
+        # Validate category if provided
+        if category_id:
+            category = await self.repository.get_by_id(category_id, user_id)
+            if not category:
+                raise NotFound("Category not found")
+        
+        # Validate pattern if provided
+        if pattern is not None and match_type is not None:
+            try:
+                validate_rule(pattern, match_type)
+            except RuleValidationError as e:
+                raise ValidationError(str(e)) from e
+        elif pattern is not None:
+            # Need current match_type to validate
+            rule = await self.get_rule(rule_id, user_id)
+            try:
+                validate_rule(pattern, rule.match_type)
+            except RuleValidationError as e:
+                raise ValidationError(str(e)) from e
+        elif match_type is not None:
+            # Need current pattern to validate
+            rule = await self.get_rule(rule_id, user_id)
+            try:
+                validate_rule(rule.pattern, match_type)
+            except RuleValidationError as e:
+                raise ValidationError(str(e)) from e
+
+        rule = await self.repository.update_rule(
+            rule_id, user_id, pattern, match_type, category_id, priority
+        )
+        if not rule:
+            raise NotFound("Rule not found")
+        logger.info("rule_updated", rule_id=str(rule_id), user_id=str(user_id))
+        return rule
+
+    async def delete_rule(self, rule_id: UUID, user_id: UUID):
+        success = await self.repository.delete_rule(rule_id, user_id)
+        if not success:
+            raise NotFound("Rule not found")
+        logger.info("rule_deleted", rule_id=str(rule_id), user_id=str(user_id))
+
+    def build_rule_engine(self, rules: list) -> RuleEngine:
+        """Build a RuleEngine from a list of rule objects (from repository)."""
+        rule_objects = [
+            Rule(
+                id=str(r.id),
+                pattern=r.pattern,
+                match_type=r.match_type,
+                category_id=str(r.category_id),
+                priority=r.priority,
+            )
+            for r in rules
+        ]
+        return RuleEngine(rule_objects)
+
+    async def get_rule_engine_for_user(self, user_id: UUID) -> RuleEngine:
+        """Get a RuleEngine configured with all rules for a user."""
+        rules = await self.list_rules(user_id)
+        return self.build_rule_engine(rules)
+
+    async def apply_rules(self, user_id: UUID) -> int:
+        """
+        Apply all user's rules to uncategorized transactions.
+        
+        Returns the number of transactions that were categorized.
+        """
+        return await self.repository.apply_rules(user_id)

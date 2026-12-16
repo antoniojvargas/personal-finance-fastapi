@@ -1,7 +1,7 @@
 from datetime import date
 from uuid import UUID
 
-from finance.core.errors import NotFound
+from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
 from finance.modules.budgets.repository import BudgetRepository
 from finance.modules.categories.repository import CategoryRepository
@@ -30,7 +30,7 @@ class BudgetService:
         if not category:
             raise NotFound("Category not found")
         if category.kind != "expense":
-            raise ValueError("Budgets can only be set for expense categories")
+            raise ValidationError("Budgets can only be set for expense categories")
 
         budget = await self.repository.create(user_id, category_id, month, limit_minor)
         logger.info("budget_created", budget_id=str(budget.id), user_id=str(user_id))
@@ -41,6 +41,12 @@ class BudgetService:
         if not budget:
             raise NotFound("Budget not found")
         return budget
+
+    async def get_category_name(self, category_id: UUID, user_id: UUID) -> str:
+        category = await self.category_repository.get_by_id(category_id, user_id)
+        if not category:
+            return ""
+        return category.name
 
     async def list_budgets(self, user_id: UUID, month: date):
         return await self.repository.list_by_user_month(user_id, month)
@@ -58,5 +64,7 @@ class BudgetService:
             raise NotFound("Budget not found")
         logger.info("budget_deleted", budget_id=str(budget_id), user_id=str(user_id))
 
-    async def get_budgets_with_spending(self, user_id: UUID, month: date) -> list[dict]:
-        return await self.repository.get_budget_with_spending(user_id, month)
+    async def get_budgets_with_spending(
+        self, user_id: UUID, month: date, user_tz: str
+    ) -> list[dict]:
+        return await self.repository.get_budget_with_spending(user_id, month, user_tz)

@@ -9,8 +9,13 @@ from finance.modules.auth.router import get_current_user
 from finance.modules.categories.schemas import (
     CategoryCreate,
     CategoryOut,
+    CategoryRuleCreate,
+    CategoryRuleListResponse,
+    CategoryRuleOut,
+    CategoryRuleUpdate,
     CategoryTreeOut,
     CategoryUpdate,
+    RulesApplyResponse,
 )
 from finance.modules.categories.service import CategoryService
 
@@ -74,6 +79,118 @@ async def list_categories(
         for c in categories
     ]
     return _build_tree(flat)
+
+
+# CategoryRule endpoints (must come before /{category_id} to avoid route conflicts)
+@router.post("/rules", response_model=CategoryRuleOut, status_code=status.HTTP_201_CREATED)
+async def create_rule(
+    data: CategoryRuleCreate,
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> CategoryRuleOut:
+    rule = await service.create_rule(
+        user.id, data.pattern, data.match_type, data.category_id, data.priority
+    )
+    return CategoryRuleOut(
+        id=str(rule.id),
+        user_id=str(rule.user_id),
+        pattern=rule.pattern,
+        match_type=rule.match_type,
+        category_id=str(rule.category_id),
+        priority=rule.priority,
+        created_at=rule.created_at.isoformat(),
+        updated_at=rule.updated_at.isoformat(),
+    )
+
+
+@router.get("/rules", response_model=CategoryRuleListResponse)
+async def list_rules(
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> CategoryRuleListResponse:
+    rules = await service.list_rules(user.id)
+    return CategoryRuleListResponse(
+        rules=[
+            CategoryRuleOut(
+                id=str(r.id),
+                user_id=str(r.user_id),
+                pattern=r.pattern,
+                match_type=r.match_type,
+                category_id=str(r.category_id),
+                priority=r.priority,
+                created_at=r.created_at.isoformat(),
+                updated_at=r.updated_at.isoformat(),
+            )
+            for r in rules
+        ]
+    )
+
+
+@router.get("/rules/{rule_id}", response_model=CategoryRuleOut)
+async def get_rule(
+    rule_id: UUID,
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> CategoryRuleOut:
+    rule = await service.get_rule(rule_id, user.id)
+    return CategoryRuleOut(
+        id=str(rule.id),
+        user_id=str(rule.user_id),
+        pattern=rule.pattern,
+        match_type=rule.match_type,
+        category_id=str(rule.category_id),
+        priority=rule.priority,
+        created_at=rule.created_at.isoformat(),
+        updated_at=rule.updated_at.isoformat(),
+    )
+
+
+@router.patch("/rules/{rule_id}", response_model=CategoryRuleOut)
+async def update_rule(
+    rule_id: UUID,
+    data: CategoryRuleUpdate,
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> CategoryRuleOut:
+    rule = await service.update_rule(
+        rule_id,
+        user.id,
+        data.pattern,
+        data.match_type,
+        data.category_id,
+        data.priority,
+    )
+    return CategoryRuleOut(
+        id=str(rule.id),
+        user_id=str(rule.user_id),
+        pattern=rule.pattern,
+        match_type=rule.match_type,
+        category_id=str(rule.category_id),
+        priority=rule.priority,
+        created_at=rule.created_at.isoformat(),
+        updated_at=rule.updated_at.isoformat(),
+    )
+
+
+@router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_rule(
+    rule_id: UUID,
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> None:
+    await service.delete_rule(rule_id, user.id)
+
+
+@router.post("/rules/apply", response_model=RulesApplyResponse)
+async def apply_rules(
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> RulesApplyResponse:
+    categorized_count = await service.apply_rules(user.id)
+    return RulesApplyResponse(
+        categorized_count=categorized_count,
+        message=f"Applied rules to {categorized_count} transaction(s)"
+    )
 
 
 @router.get("/{category_id}", response_model=CategoryOut)
