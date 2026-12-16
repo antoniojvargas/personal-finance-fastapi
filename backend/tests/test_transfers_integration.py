@@ -10,8 +10,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance.core.mail import InMemoryMailer
-from finance.core.mail import SentEmail
+from finance.core.mail import InMemoryMailer, SentEmail
 
 
 def _extract_token(sent_email: SentEmail) -> str:
