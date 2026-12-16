@@ -2,9 +2,42 @@ from uuid import UUID
 
 from finance.core.errors import NotFound
 from finance.core.logging import get_logger
+from finance.modules.categories.models import CategoryKind
 from finance.modules.categories.repository import CategoryRepository
 
 logger = get_logger(__name__)
+
+# Default categories structure: (kind, parent_name, name)
+# parent_name = None means it's a parent category
+DEFAULT_CATEGORIES = [
+    # Income
+    (CategoryKind.INCOME, None, "Salary"),
+    (CategoryKind.INCOME, None, "Freelance"),
+    # Expense - Housing
+    (CategoryKind.EXPENSE, None, "Housing"),
+    (CategoryKind.EXPENSE, "Housing", "Rent"),
+    (CategoryKind.EXPENSE, "Housing", "Mortgage"),
+    # Expense - Food
+    (CategoryKind.EXPENSE, None, "Food"),
+    (CategoryKind.EXPENSE, "Food", "Groceries"),
+    (CategoryKind.EXPENSE, "Food", "Dining Out"),
+    # Expense - Transport
+    (CategoryKind.EXPENSE, None, "Transport"),
+    (CategoryKind.EXPENSE, "Transport", "Fuel"),
+    (CategoryKind.EXPENSE, "Transport", "Public Transport"),
+    # Expense - Utilities
+    (CategoryKind.EXPENSE, None, "Utilities"),
+    (CategoryKind.EXPENSE, "Utilities", "Electricity"),
+    (CategoryKind.EXPENSE, "Utilities", "Internet"),
+    # Expense - Entertainment
+    (CategoryKind.EXPENSE, None, "Entertainment"),
+    (CategoryKind.EXPENSE, "Entertainment", "Streaming"),
+    (CategoryKind.EXPENSE, "Entertainment", "Gym"),
+    # Expense - Health
+    (CategoryKind.EXPENSE, None, "Health"),
+    (CategoryKind.EXPENSE, "Health", "Pharmacy"),
+    (CategoryKind.EXPENSE, "Health", "Doctor"),
+]
 
 
 class CategoryService:
@@ -70,3 +103,26 @@ class CategoryService:
         if not success:
             raise NotFound("Category not found")
         logger.info("category_deleted", category_id=str(category_id), user_id=str(user_id))
+
+    async def create_default_categories(self, user_id: UUID) -> list:
+        """Create default categories for a new user."""
+        created = []
+        parent_map = {}
+
+        for kind, parent_name, name in DEFAULT_CATEGORIES:
+            parent_id = None
+            if parent_name:
+                # Find the parent category we just created
+                parent = parent_map.get(parent_name)
+                if parent:
+                    parent_id = parent.id
+
+            category = await self.repository.create(user_id, name, kind, parent_id)
+            created.append(category)
+
+            # Track parent categories for children
+            if parent_name is None:
+                parent_map[name] = category
+
+        logger.info("default_categories_created", user_id=str(user_id), count=len(created))
+        return created

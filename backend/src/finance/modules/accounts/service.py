@@ -2,6 +2,7 @@ from uuid import UUID
 
 from finance.core.errors import Conflict, NotFound
 from finance.core.logging import get_logger
+from finance.modules.accounts.models import Account
 from finance.modules.accounts.repository import AccountRepository
 
 logger = get_logger(__name__)
@@ -24,13 +25,25 @@ class AccountService:
         return account
 
     async def get_account(self, account_id: UUID, user_id: UUID):
-        account = await self.repository.get_by_id(account_id, user_id)
-        if not account:
+        result = await self.repository.get_by_id_with_balance(account_id, user_id)
+        if not result:
             raise NotFound("Account not found")
-        return account
+        account, balance = result
+        return account, balance or account.opening_balance_minor
 
     async def list_accounts(self, user_id: UUID, include_archived: bool = False):
-        return await self.repository.list_by_user(user_id, include_archived)
+        return await self.repository.list_by_user_with_balances(user_id, include_archived)
+
+    async def list_accounts_paginated(
+        self,
+        user_id: UUID,
+        include_archived: bool = False,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[tuple[Account, int]], str | None]:
+        return await self.repository.list_by_user_with_balances_paginated(
+            user_id, include_archived, cursor, limit
+        )
 
     async def update_account(
         self,
@@ -47,7 +60,9 @@ class AccountService:
         if not account:
             raise NotFound("Account not found")
         logger.info("account_updated", account_id=str(account_id), user_id=str(user_id))
-        return account
+        # Get updated balance
+        _, balance = await self.get_account(account_id, user_id)
+        return account, balance
 
     async def archive_account(self, account_id: UUID, user_id: UUID):
         has_transactions = await self.repository.has_transactions(account_id, user_id)
@@ -62,7 +77,9 @@ class AccountService:
     async def delete_account(self, account_id: UUID, user_id: UUID):
         has_transactions = await self.repository.has_transactions(account_id, user_id)
         if has_transactions:
-            raise Conflict("Account has transactions and cannot be deleted")
+            raise Conflict(
+                "Account has transactions and cannot be deleted", code="ACCOUNT_HAS_TRANSACTIONS"
+            )
 
         success = await self.repository.delete(account_id, user_id)
         if not success:
@@ -71,5 +88,4 @@ class AccountService:
 
     async def get_account_balance(self, account_id: UUID, user_id: UUID) -> int:
         account = await self.get_account(account_id, user_id)
-        balance = await self.repository.get_balance(account_id, user_id)
-        return balance or account.opening_balance_minor
+        return account[1]  # balance from get_account

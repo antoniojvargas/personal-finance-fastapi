@@ -8,6 +8,7 @@ from finance.core.mail import Mailer, create_mailer
 from finance.core.security import generate_token, hash_token
 from finance.core.sessions import SessionManager, get_session_manager
 from finance.modules.auth.repository import AuthRepository
+from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
 
@@ -18,11 +19,13 @@ class AuthService:
         repository: AuthRepository,
         mailer: Mailer | None = None,
         session_manager: SessionManager | None = None,
+        category_service: CategoryService | None = None,
     ) -> None:
         self.repository = repository
         self.settings = get_settings()
         self.mailer = mailer or create_mailer()
         self.session_manager = session_manager or get_session_manager()
+        self.category_service = category_service
 
     async def request_magic_link(self, email: str) -> None:
         """Request a magic link. Always returns success to avoid user enumeration."""
@@ -34,6 +37,10 @@ class AuthService:
                 display_name=email.split("@", maxsplit=1)[0],
             )
             logger.info("user_created_via_magic_link", user_id=str(user.id), email=email)
+
+            # Create default categories for new user
+            if self.category_service:
+                await self.category_service.create_default_categories(user.id)
 
         token = generate_token(32)
         token_hash = hash_token(token)

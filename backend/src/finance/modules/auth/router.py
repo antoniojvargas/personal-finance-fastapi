@@ -21,6 +21,8 @@ from finance.modules.auth.schemas import (
     VerifyResponse,
 )
 from finance.modules.auth.service import AuthService
+from finance.modules.categories.repository import CategoryRepository
+from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
 
@@ -41,7 +43,8 @@ def get_auth_service(
 ) -> AuthService:
     from finance.modules.auth.repository import AuthRepository
 
-    return AuthService(AuthRepository(session), mailer, session_manager)
+    category_service = CategoryService(CategoryRepository(session))
+    return AuthService(AuthRepository(session), mailer, session_manager, category_service)
 
 
 async def get_current_user(

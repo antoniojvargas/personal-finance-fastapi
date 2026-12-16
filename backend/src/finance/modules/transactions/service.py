@@ -139,17 +139,24 @@ class TransactionService:
         category_id: UUID | None = None,
         notes: str | None = None,
     ):
+        # Get current transaction to validate against existing amount if category changes
+        current_txn = await self.repository.get_by_id(txn_id, user_id)
+        if not current_txn:
+            raise NotFound("Transaction not found")
+
         # Validate category if provided
         if category_id:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            # Validate sign if amount is also being changed
-            if amount_minor is not None:
-                if category.kind == "expense" and amount_minor > 0:
-                    raise ValidationError("Expense category cannot have positive amount")
-                if category.kind == "income" and amount_minor < 0:
-                    raise ValidationError("Income category cannot have negative amount")
+            # Validate sign against the amount that will be used (new or existing)
+            effective_amount = (
+                amount_minor if amount_minor is not None else current_txn.amount_minor
+            )
+            if category.kind == "expense" and effective_amount > 0:
+                raise ValidationError("Expense category cannot have positive amount")
+            if category.kind == "income" and effective_amount < 0:
+                raise ValidationError("Income category cannot have negative amount")
 
         txn = await self.repository.update(
             txn_id, user_id, booked_on, amount_minor, description, category_id, notes

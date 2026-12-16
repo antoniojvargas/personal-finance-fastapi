@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.logging import get_logger
 from finance.db.engine import get_session
+from finance.modules.auth.router import get_current_user
 from finance.modules.categories.schemas import (
     CategoryCreate,
     CategoryOut,
@@ -24,12 +25,6 @@ def get_category_service(session: AsyncSession = Depends(get_session)) -> Catego
     return CategoryService(CategoryRepository(session))
 
 
-async def get_current_user_id() -> UUID:
-    from uuid import uuid4
-
-    return uuid4()
-
-
 def _build_tree(
     categories: list[CategoryOut], parent_id: UUID | None = None
 ) -> list[CategoryTreeOut]:
@@ -44,10 +39,10 @@ def _build_tree(
 @router.post("", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 async def create_category(
     data: CategoryCreate,
-    user_id: UUID = Depends(get_current_user_id),
+    user=Depends(get_current_user),
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryOut:
-    category = await service.create_category(user_id, data.name, data.kind, data.parent_id)
+    category = await service.create_category(user.id, data.name, data.kind, data.parent_id)
     return CategoryOut(
         id=str(category.id),
         user_id=str(category.user_id),
@@ -62,10 +57,10 @@ async def create_category(
 @router.get("", response_model=list[CategoryTreeOut])
 async def list_categories(
     kind: str | None = Query(None, pattern="^(expense|income)$"),
-    user_id: UUID = Depends(get_current_user_id),
+    user=Depends(get_current_user),
     service: CategoryService = Depends(get_category_service),
 ) -> list[CategoryTreeOut]:
-    categories = await service.list_categories(user_id, kind)
+    categories = await service.list_categories(user.id, kind)
     flat = [
         CategoryOut(
             id=str(c.id),
@@ -84,10 +79,10 @@ async def list_categories(
 @router.get("/{category_id}", response_model=CategoryOut)
 async def get_category(
     category_id: UUID,
-    user_id: UUID = Depends(get_current_user_id),
+    user=Depends(get_current_user),
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryOut:
-    category = await service.get_category(category_id, user_id)
+    category = await service.get_category(category_id, user.id)
     return CategoryOut(
         id=str(category.id),
         user_id=str(category.user_id),
@@ -103,11 +98,11 @@ async def get_category(
 async def update_category(
     category_id: UUID,
     data: CategoryUpdate,
-    user_id: UUID = Depends(get_current_user_id),
+    user=Depends(get_current_user),
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryOut:
     category = await service.update_category(
-        category_id, user_id, data.name, data.kind, data.parent_id
+        category_id, user.id, data.name, data.kind, data.parent_id
     )
     return CategoryOut(
         id=str(category.id),
@@ -123,7 +118,7 @@ async def update_category(
 @router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_category(
     category_id: UUID,
-    user_id: UUID = Depends(get_current_user_id),
+    user=Depends(get_current_user),
     service: CategoryService = Depends(get_category_service),
 ) -> None:
-    await service.delete_category(category_id, user_id)
+    await service.delete_category(category_id, user.id)
