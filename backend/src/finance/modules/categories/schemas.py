@@ -91,3 +91,10 @@ class CategoryRuleListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rules: list[CategoryRuleOut]
+
+
+class RulesApplyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    categorized_count: int = Field(..., description="Number of transactions that were categorized")
+    message: str = Field(..., description="Human-readable summary")

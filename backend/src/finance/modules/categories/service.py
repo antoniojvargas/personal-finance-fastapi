@@ -236,3 +236,11 @@ class CategoryService:
         """Get a RuleEngine configured with all rules for a user."""
         rules = await self.list_rules(user_id)
         return self.build_rule_engine(rules)
+
+    async def apply_rules(self, user_id: UUID) -> int:
+        """
+        Apply all user's rules to uncategorized transactions.
+        
+        Returns the number of transactions that were categorized.
+        """
+        return await self.repository.apply_rules(user_id)

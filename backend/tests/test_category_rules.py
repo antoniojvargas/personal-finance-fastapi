@@ -489,6 +489,218 @@ class TestRuleCRUD:
         assert resp.status_code == 404  # Category not found for user B
 
 
+class TestRulesApply:
+    """Tests for POST /api/categories/rules/apply endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_apply_rules_categorizes_transactions(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        """Test that apply_rules categorizes uncategorized transactions."""
+        cookie = await _login_user(async_client, in_memory_mailer, "apply@test.com")
+
+        # Create category
+        resp = await async_client.post(
+            "/api/categories",
+            json={"name": "Transport", "kind": "expense"},
+            cookies={"session": cookie},
+        )
+        category_id = resp.json()["id"]
+
+        # Create rule
+        resp = await async_client.post(
+            "/api/categories/rules",
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": category_id,
+                "priority": 10,
+            },
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 201
+
+        # Create uncategorized transactions
+        resp = await async_client.post(
+            "/api/accounts",
+            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            cookies={"session": cookie},
+        )
+        account_id = resp.json()["id"]
+
+        # Create transactions without category
+        await async_client.post(
+            "/api/transactions",
+            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -5000, "description": "Uber ride"},
+            cookies={"session": cookie},
+        )
+        await async_client.post(
+            "/api/transactions",
+            json={"account_id": account_id, "booked_on": "2024-01-16", "amount_minor": -3000, "description": "Lyft ride"},
+            cookies={"session": cookie},
+        )
+        await async_client.post(
+            "/api/transactions",
+            json={"account_id": account_id, "booked_on": "2024-01-17", "amount_minor": -2000, "description": "Bus ticket"},
+            cookies={"session": cookie},
+        )
+
+        # Apply rules
+        resp = await async_client.post(
+            "/api/categories/rules/apply",
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["categorized_count"] == 1  # Only "Uber ride" matches
+        assert "Applied rules to 1 transaction" in data["message"]
+
+        # Verify transaction was categorized
+        resp = await async_client.get("/api/transactions", cookies={"session": cookie})
+        transactions = resp.json()["transactions"]
+        categorized = [t for t in transactions if t.get("category_id") is not None]
+        assert len(categorized) == 1
+        assert categorized[0]["description"] == "Uber ride"
+
+    @pytest.mark.asyncio
+    async def test_apply_rules_no_rules_returns_zero(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        """Test that apply_rules returns 0 when no rules exist."""
+        cookie = await _login_user(async_client, in_memory_mailer, "apply2@test.com")
+
+        resp = await async_client.post(
+            "/api/categories/rules/apply",
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["categorized_count"] == 0
+
+    @pytest.mark.asyncio
+    async def test_apply_rules_idempotent(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        """Test that applying rules twice doesn't double-categorize."""
+        cookie = await _login_user(async_client, in_memory_mailer, "apply3@test.com")
+
+        # Create category and rule
+        resp = await async_client.post(
+            "/api/categories",
+            json={"name": "Food", "kind": "expense"},
+            cookies={"session": cookie},
+        )
+        category_id = resp.json()["id"]
+
+        resp = await async_client.post(
+            "/api/categories/rules",
+            json={"pattern": "starbucks", "match_type": "contains", "category_id": category_id, "priority": 10},
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 201
+
+        # Create account and transaction
+        resp = await async_client.post(
+            "/api/accounts",
+            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            cookies={"session": cookie},
+        )
+        account_id = resp.json()["id"]
+
+        await async_client.post(
+            "/api/transactions",
+            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -5000, "description": "Starbucks coffee"},
+            cookies={"session": cookie},
+        )
+
+        # Apply first time
+        resp = await async_client.post(
+            "/api/categories/rules/apply",
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["categorized_count"] == 1
+
+        # Apply second time - should not re-categorize
+        resp = await async_client.post(
+            "/api/categories/rules/apply",
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["categorized_count"] == 0  # Already categorized
+
+    @pytest.mark.asyncio
+    async def test_apply_rules_respects_priority(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        """Test that higher priority rules win."""
+        cookie = await _login_user(async_client, in_memory_mailer, "prio@test.com")
+
+        # Create categories
+        resp = await async_client.post(
+            "/api/categories",
+            json={"name": "Transport", "kind": "expense"},
+            cookies={"session": cookie},
+        )
+        transport_id = resp.json()["id"]
+
+        resp = await async_client.post(
+            "/api/categories",
+            json={"name": "Food", "kind": "expense"},
+            cookies={"session": cookie},
+        )
+        food_id = resp.json()["id"]
+
+        # Create rules: uber -> transport (priority 10), uber eats -> food (priority 20)
+        await async_client.post(
+            "/api/categories/rules",
+            json={"pattern": "uber", "match_type": "contains", "category_id": transport_id, "priority": 10},
+            cookies={"session": cookie},
+        )
+        await async_client.post(
+            "/api/categories/rules",
+            json={"pattern": "uber eats", "match_type": "contains", "category_id": food_id, "priority": 20},
+            cookies={"session": cookie},
+        )
+
+        # Create account and transaction
+        resp = await async_client.post(
+            "/api/accounts",
+            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            cookies={"session": cookie},
+        )
+        account_id = resp.json()["id"]
+
+        # "uber eats delivery" matches both, but uber eats (priority 20) should win
+        await async_client.post(
+            "/api/transactions",
+            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -5000, "description": "uber eats delivery"},
+            cookies={"session": cookie},
+        )
+
+        resp = await async_client.post(
+            "/api/categories/rules/apply",
+            cookies={"session": cookie},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["categorized_count"] == 1
+
+        # Verify it was categorized as Food (higher priority rule)
+        resp = await async_client.get("/api/transactions", cookies={"session": cookie})
+        txns = resp.json()["transactions"]
+        categorized = [t for t in txns if t.get("category_id") is not None]
+        assert len(categorized) == 1
+        assert categorized[0]["category_id"] == food_id  # Higher priority wins
+
+
 async def _login_user(
     client: AsyncClient, mailer: InMemoryMailer, email: str
 ) -> str:

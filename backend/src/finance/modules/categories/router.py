@@ -15,6 +15,7 @@ from finance.modules.categories.schemas import (
     CategoryRuleUpdate,
     CategoryTreeOut,
     CategoryUpdate,
+    RulesApplyResponse,
 )
 from finance.modules.categories.service import CategoryService
 
@@ -178,6 +179,18 @@ async def delete_rule(
     service: CategoryService = Depends(get_category_service),
 ) -> None:
     await service.delete_rule(rule_id, user.id)
+
+
+@router.post("/rules/apply", response_model=RulesApplyResponse)
+async def apply_rules(
+    user=Depends(get_current_user),
+    service: CategoryService = Depends(get_category_service),
+) -> RulesApplyResponse:
+    categorized_count = await service.apply_rules(user.id)
+    return RulesApplyResponse(
+        categorized_count=categorized_count,
+        message=f"Applied rules to {categorized_count} transaction(s)"
+    )
 
 
 @router.get("/{category_id}", response_model=CategoryOut)

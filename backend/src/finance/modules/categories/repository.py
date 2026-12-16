@@ -4,6 +4,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.modules.categories.models import Category, CategoryRule
+from finance.modules.categories.rule_engine import Rule, RuleEngine
+from finance.modules.transactions.models import Transaction
 
 
 class CategoryRepository:
@@ -126,3 +128,49 @@ class CategoryRepository:
         )
         result = await self.session.execute(stmt)
         return result.rowcount > 0
+
+    async def apply_rules(self, user_id: UUID) -> int:
+        """
+        Apply all user's rules to uncategorized transactions.
+        
+        Returns the number of transactions that were categorized.
+        """
+        # Get all rules for the user, ordered by priority
+        rules = await self.list_rules_by_user(user_id)
+        if not rules:
+            return 0
+        
+        # Build rule engine
+        rule_objects = [
+            Rule(
+                id=str(r.id),
+                pattern=r.pattern,
+                match_type=r.match_type,
+                category_id=str(r.category_id),
+                priority=r.priority,
+            )
+            for r in rules
+        ]
+        engine = RuleEngine(rule_objects)
+        
+        # Get all uncategorized transactions for the user
+        stmt = select(Transaction).where(
+            Transaction.user_id == user_id,
+            Transaction.category_id.is_(None)
+        )
+        result = await self.session.execute(stmt)
+        transactions = list(result.scalars().all())
+        
+        if not transactions:
+            return 0
+        
+        # Apply rules to each transaction
+        updated = 0
+        for txn in transactions:
+            result = engine.match(txn.description)
+            if result.matched:
+                txn.category_id = UUID(result.category_id)
+                updated += 1
+        
+        await self.session.flush()
+        return updated
