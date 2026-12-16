@@ -1,7 +1,7 @@
 from datetime import date
 from uuid import UUID
 
-from finance.core.errors import NotFound
+from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
 from finance.modules.budgets.repository import BudgetRepository
 from finance.modules.categories.repository import CategoryRepository
@@ -30,7 +30,7 @@ class BudgetService:
         if not category:
             raise NotFound("Category not found")
         if category.kind != "expense":
-            raise ValueError("Budgets can only be set for expense categories")
+            raise ValidationError("Budgets can only be set for expense categories")
 
         budget = await self.repository.create(user_id, category_id, month, limit_minor)
         logger.info("budget_created", budget_id=str(budget.id), user_id=str(user_id))

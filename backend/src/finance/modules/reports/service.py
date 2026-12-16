@@ -51,6 +51,7 @@ class ReportsService:
         user_id: UUID,
         months: int,
         currency: str | None = None,
+        reference_date: date | None = None,
     ) -> list[dict]:
         """
         Get cashflow report for the last N months.
@@ -59,6 +60,7 @@ class ReportsService:
             user_id: User ID
             months: Number of months to include (1-60)
             currency: Optional currency filter (ISO 4217)
+            reference_date: Reference date for calculating months (defaults to today)
             
         Returns:
             List of dicts with month, income_minor, expense_minor, net_minor, currency
@@ -66,4 +68,6 @@ class ReportsService:
         if months < 1 or months > 60:
             raise ValidationError("months must be between 1 and 60")
 
-        return await self.repository.get_cashflow_report(user_id, months, currency)
+        return await self.repository.get_cashflow_report(
+            user_id, months, currency, reference_date
+        )

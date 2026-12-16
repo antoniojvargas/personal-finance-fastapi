@@ -37,7 +37,6 @@ class ReportsRepository:
                 Transaction.id,
                 Transaction.amount_minor,
                 Transaction.booked_on,
-                Transaction.currency,
                 Transaction.category_id,
                 Category.name.label("category_name"),
                 Account.currency.label("account_currency"),
@@ -100,6 +99,7 @@ class ReportsRepository:
         user_id: UUID,
         months: int,
         currency: str | None = None,
+        reference_date: date | None = None,
     ) -> list[dict]:
         """
         Get cashflow report for the last N months.
@@ -108,8 +108,8 @@ class ReportsRepository:
         """
 
         # Calculate date range
-        today = date.today()
-        start_date = date(today.year, today.month, 1)
+        ref = reference_date or date.today()
+        start_date = date(ref.year, ref.month, 1)
         
         # Go back N months
         for _ in range(months - 1):
