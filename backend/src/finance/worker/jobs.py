@@ -16,7 +16,8 @@ from finance.core.config import get_settings
 from finance.core.logging import get_logger
 from finance.core.money import Money
 from finance.modules.accounts.models import Account
-from finance.modules.categories.models import Category
+from finance.modules.categories.models import Category, CategoryRule
+from finance.modules.categories.rule_engine import MatchResult, Rule, RuleEngine
 from finance.modules.imports.models import ImportJob, ImportStatus
 from finance.modules.transactions.models import Transaction
 
@@ -217,6 +218,31 @@ async def _get_user_categories(session: AsyncSession, user_id: UUID) -> dict[str
     return {c.name.lower(): c for c in result.scalars().all()}
 
 
+async def _get_user_rule_engine(session: AsyncSession, user_id: UUID) -> RuleEngine:
+    """Load user's categorization rules and build a RuleEngine."""
+    stmt = (
+        select(CategoryRule)
+        .where(CategoryRule.user_id == user_id)
+        .order_by(CategoryRule.priority.desc())
+    )
+    result = await session.execute(stmt)
+    rules = result.scalars().all()
+
+    from finance.modules.categories.models import MatchType
+
+    rule_objects = [
+        Rule(
+            id=str(r.id),
+            pattern=r.pattern,
+            match_type=MatchType(r.match_type),
+            category_id=str(r.category_id),
+            priority=r.priority,
+        )
+        for r in rules
+    ]
+    return RuleEngine(rule_objects)
+
+
 def _resolve_category_id(
     row: dict[str, str],
     category_col: str | None,
@@ -316,7 +342,7 @@ async def _read_and_parse_csv(file_path: Path) -> _ReadCsvResult:
     return rows, encoding, delimiter
 
 
-async def _process_batch(
+async def _process_batch(  # noqa: PLR0915
     session: AsyncSession,
     job: ImportJob,
     batch: list[dict[str, str]],
@@ -324,6 +350,7 @@ async def _process_batch(
     currency: str,
     mapping: dict[str, str],
     categories: dict[str, Category],
+    rule_engine: RuleEngine,
     seen_keys: dict[_OrdinalKey, int],
 ) -> tuple[int, int, dict[str, str]]:
     """Process a batch of rows using bulk insert with ON CONFLICT DO NOTHING.
@@ -359,8 +386,45 @@ async def _process_batch(
                 raise ValueError(f"Missing amount in column '{amount_col}'")  # noqa: TRY301
             amount_minor = parse_amount(amount_str, currency)
 
-            # Determine category
+            # Determine category from CSV mapping (explicit category column)
             category_id = _resolve_category_id(row, category_col, categories, amount_minor)
+
+            # Apply categorization rules if no explicit category was found
+            if category_id is None:
+                match_result: MatchResult = rule_engine.match(description)
+                if match_result.matched and match_result.category_id:
+                    matched_category = categories.get(match_result.category_id)
+                    # Validate category kind matches amount sign
+                    if matched_category:
+                        if (matched_category.kind == "expense" and amount_minor < 0) or (
+                            matched_category.kind == "income" and amount_minor > 0
+                        ):
+                            category_id = matched_category.id
+                        else:
+                            # Category kind doesn't match amount sign - log but don't fail
+                            error_key = f"row_{file_row_idx}_category"
+                            errors[error_key] = (
+                                f"Rule matched category '{matched_category.name}' but "
+                                f"kind '{matched_category.kind}' doesn't match amount sign"
+                            )
+                            logger.warning(
+                                "import_category_kind_mismatch",
+                                job_id=str(job.id),
+                                row=file_row_idx,
+                                category=matched_category.name,
+                                kind=matched_category.kind,
+                                amount_minor=amount_minor,
+                            )
+                    else:
+                        # Matched category not found in loaded categories
+                        error_key = f"row_{file_row_idx}_category"
+                        errors[error_key] = "Matched category not found"
+                        logger.warning(
+                            "import_category_not_found",
+                            job_id=str(job.id),
+                            row=file_row_idx,
+                            category_id=match_result.category_id,
+                        )
 
             # Normalize description for hash
             norm_desc = normalize_description(description)
@@ -425,6 +489,9 @@ async def _process_rows(
     job.total = len(rows)
     await session.flush()
 
+    # Load user's categorization rules
+    rule_engine = await _get_user_rule_engine(session, job.user_id)
+
     errors: dict[str, str] = {}
     seen_keys: dict[_OrdinalKey, int] = {}
 
@@ -444,6 +511,7 @@ async def _process_rows(
             currency,
             mapping,
             categories,
+            rule_engine,
             seen_keys,
         )
 
