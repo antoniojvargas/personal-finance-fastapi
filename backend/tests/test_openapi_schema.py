@@ -1,9 +1,12 @@
 """Test that the versioned OpenAPI schema matches the generated one."""
 
+import importlib
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 
 
 def test_openapi_schema_matches_versioned() -> None:
@@ -23,6 +26,7 @@ def test_openapi_schema_matches_versioned() -> None:
         cwd=backend_dir,
         capture_output=True,
         text=True,
+        check=False,
     )
 
     if result.returncode != 0:
@@ -37,7 +41,6 @@ def test_openapi_schema_matches_versioned() -> None:
     # The export script writes to the same file, so we need to compare
     # the versioned schema with a freshly generated one in memory
     # Re-import to get fresh schema
-    import importlib
     import finance.export_openapi
     import finance.main
 
@@ -48,7 +51,7 @@ def test_openapi_schema_matches_versioned() -> None:
     generated_schema = app.openapi()
 
     # Normalize both schemas for comparison (remove fields that may differ)
-    def normalize(schema: dict) -> dict:
+    def normalize(schema: dict[str, Any]) -> dict[str, Any]:
         """Normalize schema for comparison."""
         # Remove info.version as it may differ
         if "info" in schema and "version" in schema["info"]:
@@ -60,12 +63,12 @@ def test_openapi_schema_matches_versioned() -> None:
 
     if versioned_normalized != generated_normalized:
         # Write generated schema to a temp file for diff
-        import tempfile
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False
-        ) as f:
-            json.dump(generated_normalized, f, indent=2, sort_keys=True)
-            generated_path = f.name
+        import uuid
+
+        generated_path = Path(tempfile.gettempdir()) / f"openapi_generated_{uuid.uuid4().hex}.json"
+        generated_path.write_text(
+            json.dumps(generated_normalized, indent=2, sort_keys=True)
+        )
 
         raise AssertionError(
             f"Versioned OpenAPI schema at {versioned_schema_path} does not match "
