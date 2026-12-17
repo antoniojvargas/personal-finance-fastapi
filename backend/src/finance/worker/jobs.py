@@ -148,8 +148,11 @@ def parse_amount(amount_str: str, currency: str) -> int:  # noqa: PLR0912
         return amount_minor
 
 
-def parse_date(date_str: str) -> str:
-    """Parse date string to ISO format (YYYY-MM-DD)."""
+from datetime import date, datetime
+
+
+def parse_date(date_str: str) -> date:
+    """Parse date string to date object."""
     date_str = date_str.strip()
 
     # Try common formats
@@ -165,9 +168,7 @@ def parse_date(date_str: str) -> str:
 
     for fmt in formats:
         try:
-            from datetime import datetime
-
-            return datetime.strptime(date_str, fmt).date().isoformat()
+            return datetime.strptime(date_str, fmt).date()
         except ValueError:
             continue
 
@@ -188,7 +189,7 @@ def normalize_description(description: str) -> str:
 
 
 def compute_import_hash(
-    booked_on: str, amount_minor: int, normalized_description: str, ordinal: int
+    booked_on: date, amount_minor: int, normalized_description: str, ordinal: int
 ) -> str:
     """Compute SHA-256 import hash for deduplication.
 
@@ -205,7 +206,8 @@ def compute_import_hash(
     treated as a duplicate.
     """
     # Use a delimiter that won't appear in normalized data
-    data = f"{booked_on}|{amount_minor}|{normalized_description}|{ordinal}"
+    booked_on_str = booked_on.isoformat()
+    data = f"{booked_on_str}|{amount_minor}|{normalized_description}|{ordinal}"
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
@@ -238,6 +240,13 @@ async def _get_user_categories(session: AsyncSession, user_id: UUID) -> dict[str
     stmt = select(Category).where(Category.user_id == user_id)
     result = await session.execute(stmt)
     return {c.name.lower(): c for c in result.scalars().all()}
+
+
+async def _get_user_categories_by_id(session: AsyncSession, user_id: UUID) -> dict[UUID, Category]:
+    """Get all categories for a user, keyed by UUID."""
+    stmt = select(Category).where(Category.user_id == user_id)
+    result = await session.execute(stmt)
+    return {c.id: c for c in result.scalars().all()}
 
 
 async def _get_user_rule_engine(session: AsyncSession, user_id: UUID) -> RuleEngine:
@@ -375,7 +384,8 @@ async def _process_batch(  # noqa: PLR0915
     start_idx: int,
     currency: str,
     mapping: dict[str, str],
-    categories: dict[str, Category],
+    categories_by_name: dict[str, Category],
+    categories_by_id: dict[UUID, Category],
     rule_engine: RuleEngine,
     seen_keys: dict[_OrdinalKey, int],
 ) -> tuple[int, int, dict[str, str]]:
@@ -413,13 +423,13 @@ async def _process_batch(  # noqa: PLR0915
             amount_minor = parse_amount(amount_str, currency)
 
             # Determine category from CSV mapping (explicit category column)
-            category_id = _resolve_category_id(row, category_col, categories, amount_minor)
+            category_id = _resolve_category_id(row, category_col, categories_by_name, amount_minor)
 
             # Apply categorization rules if no explicit category was found
             if category_id is None:
                 match_result: MatchResult = rule_engine.match(description)
                 if match_result.matched and match_result.category_id:
-                    matched_category = categories.get(match_result.category_id)
+                    matched_category = categories_by_id.get(match_result.category_id)
                     # Validate category kind matches amount sign
                     if matched_category:
                         if (matched_category.kind == "expense" and amount_minor < 0) or (
@@ -509,7 +519,7 @@ async def _process_rows(
     rows: list[dict[str, str]],
     currency: str,
     mapping: dict[str, str],
-    categories: dict[str, Category],
+    categories_by_name: dict[str, Category],
 ) -> dict[str, str]:
     """Process all CSV rows in batches of 500 using bulk insert."""
     job.total = len(rows)
@@ -517,6 +527,9 @@ async def _process_rows(
 
     # Load user's categorization rules
     rule_engine = await _get_user_rule_engine(session, job.user_id)
+
+    # Load categories by ID for rule engine matching (rules return category_id)
+    categories_by_id = await _get_user_categories_by_id(session, job.user_id)
 
     errors: dict[str, str] = {}
     seen_keys: dict[_OrdinalKey, int] = {}
@@ -536,7 +549,8 @@ async def _process_rows(
             batch_start,
             currency,
             mapping,
-            categories,
+            categories_by_name,
+            categories_by_id,
             rule_engine,
             seen_keys,
         )
