@@ -2,45 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
 from pathlib import Path
-from unittest.mock import patch
 from uuid import UUID
 
 import pytest
 from arq import create_pool
 from httpx import AsyncClient
 
-from finance.core.config import Settings
 from finance.core.mail import InMemoryMailer
-from finance.modules.imports.models import ImportJob, ImportStatus
-
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "csv"
-
-
-def _make_test_settings() -> Settings:
-    """Create test settings with /tmp/uploads (called at test runtime)."""
-    return Settings(
-        app_env="test",
-        database_url=os.environ["DATABASE_URL"],
-        redis_url=os.environ["REDIS_URL"],
-        secret_key=os.environ["SECRET_KEY"],
-        smtp_host=os.environ["SMTP_HOST"],
-        smtp_port=int(os.environ["SMTP_PORT"]),
-        smtp_user=os.environ["SMTP_USER"],
-        smtp_password=os.environ["SMTP_PASSWORD"],
-        mail_from=os.environ["MAIL_FROM"],
-        frontend_url=os.environ["FRONTEND_URL"],
-        import_upload_dir="/tmp/uploads",
-    )
-
-
-# Patch get_settings at module level for all tests
-_patch_get_settings = patch("finance.core.config.get_settings", side_effect=_make_test_settings)
-_patch_get_settings.start()
 
 
 def _read_fixture(name: str) -> bytes:

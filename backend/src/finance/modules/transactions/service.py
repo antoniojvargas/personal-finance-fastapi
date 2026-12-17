@@ -1,11 +1,16 @@
 from datetime import date
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from finance.core.errors import NotFound, ValidationError
+from finance.core.events import EventPublisher, NoOpEventPublisher
 from finance.core.logging import get_logger
 from finance.modules.accounts.repository import AccountRepository
 from finance.modules.categories.repository import CategoryRepository
 from finance.modules.transactions.repository import TransactionRepository
+
+if TYPE_CHECKING:
+    from finance.modules.transactions.models import Transaction
 
 logger = get_logger(__name__)
 
@@ -16,10 +21,12 @@ class TransactionService:
         repository: TransactionRepository,
         account_repository: AccountRepository,
         category_repository: CategoryRepository,
+        event_publisher: EventPublisher | None = None,
     ) -> None:
         self.repository = repository
         self.account_repository = account_repository
         self.category_repository = category_repository
+        self.event_publisher = event_publisher or NoOpEventPublisher()
 
     async def create_transaction(
         self,
@@ -30,7 +37,8 @@ class TransactionService:
         description: str,
         category_id: UUID | None = None,
         notes: str | None = None,
-    ):
+    ) -> "Transaction":
+        """Create a new transaction."""
         # Validate account belongs to user
         account = await self.account_repository.get_by_id(account_id, user_id)
         if not account:
@@ -59,6 +67,20 @@ class TransactionService:
             notes,
         )
         logger.info("transaction_created", transaction_id=str(txn.id), user_id=str(user_id))
+
+        # Publish event (non-blocking, failures logged as warnings)
+        await self.event_publisher.publish_transaction_created(
+            user_id=user_id,
+            transaction_id=txn.id,
+            account_id=account_id,
+            booked_on=booked_on,
+            amount_minor=amount_minor,
+            description=description,
+            category_id=category_id,
+            notes=notes,
+            currency=account.currency,
+        )
+
         return txn
 
     async def create_transfer(
@@ -72,7 +94,7 @@ class TransactionService:
         description: str,
         category_id: UUID | None = None,
         notes: str | None = None,
-    ):
+    ) -> tuple["Transaction", "Transaction"]:
         # Validate accounts
         from_account = await self.account_repository.get_by_id(from_account_id, user_id)
         to_account = await self.account_repository.get_by_id(to_account_id, user_id)
@@ -107,7 +129,7 @@ class TransactionService:
         )
         return from_txn, to_txn
 
-    async def get_transaction(self, txn_id: UUID, user_id: UUID):
+    async def get_transaction(self, txn_id: UUID, user_id: UUID) -> "Transaction":
         txn = await self.repository.get_by_id(txn_id, user_id)
         if not txn:
             raise NotFound("Transaction not found")
@@ -124,7 +146,7 @@ class TransactionService:
         uncategorized: bool | None = None,
         cursor: str | None = None,
         limit: int = 50,
-    ):
+    ) -> tuple[list["Transaction"], str | None]:
         return await self.repository.list_transactions(
             user_id, account_id, category_id, from_date, to_date, q, uncategorized, cursor, limit
         )
@@ -138,7 +160,7 @@ class TransactionService:
         description: str | None = None,
         category_id: UUID | None = None,
         notes: str | None = None,
-    ):
+    ) -> "Transaction":
         # Get current transaction to validate against existing amount if category changes
         current_txn = await self.repository.get_by_id(txn_id, user_id)
         if not current_txn:
@@ -164,13 +186,53 @@ class TransactionService:
         if not txn:
             raise NotFound("Transaction not found")
         logger.info("transaction_updated", transaction_id=str(txn_id), user_id=str(user_id))
+
+        # Publish event (non-blocking, failures logged as warnings)
+        await self.event_publisher.publish_transaction_updated(
+            user_id=user_id,
+            transaction_id=txn.id,
+            account_id=txn.account_id,
+            booked_on=txn.booked_on,
+            amount_minor=txn.amount_minor,
+            description=txn.description,
+            category_id=txn.category_id,
+            notes=txn.notes,
+            currency=txn.account.currency,
+        )
+
         return txn
 
-    async def delete_transaction(self, txn_id: UUID, user_id: UUID):
+    async def delete_transaction(self, txn_id: UUID, user_id: UUID) -> None:
+        # Get transaction details before deletion for event publishing
+        txn = await self.repository.get_by_id(txn_id, user_id)
+        if not txn:
+            raise NotFound("Transaction not found")
+
+        account_id = txn.account_id
+        booked_on = txn.booked_on
+        amount_minor = txn.amount_minor
+        description = txn.description
+        category_id = txn.category_id
+        notes = txn.notes
+        currency = txn.account.currency
+
         success = await self.repository.delete(txn_id, user_id)
         if not success:
             raise NotFound("Transaction not found")
         logger.info("transaction_deleted", transaction_id=str(txn_id), user_id=str(user_id))
+
+        # Publish event (non-blocking, failures logged as warnings)
+        await self.event_publisher.publish_transaction_deleted(
+            user_id=user_id,
+            transaction_id=txn_id,
+            account_id=account_id,
+            booked_on=booked_on,
+            amount_minor=amount_minor,
+            description=description,
+            category_id=category_id,
+            notes=notes,
+            currency=currency,
+        )
 
     async def get_uncategorized_count(self, user_id: UUID) -> int:
         return await self.repository.count_uncategorized(user_id)

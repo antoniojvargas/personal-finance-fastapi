@@ -23,7 +23,7 @@ class ImportCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     account_id: UUID
-    mapping: dict[str, str]
+    mapping: dict[str, str | None]
 
 
 class ImportCreateResponse(BaseModel):
@@ -45,7 +45,7 @@ class ImportStatusResponse(BaseModel):
     inserted: int
     duplicates: int
     errors: dict[str, str]
-    mapping: dict[str, str]
+    mapping: dict[str, str | None]
     file_path: str | None
     created_at: str
     updated_at: str

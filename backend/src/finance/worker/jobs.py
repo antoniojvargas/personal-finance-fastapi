@@ -4,6 +4,7 @@ import asyncio
 import csv
 import hashlib
 import json
+from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
@@ -44,7 +45,7 @@ async def close_redis_client() -> None:
     """Close Redis client."""
     global _redis_client
     if _redis_client:
-        await _redis_client.close()
+        await _redis_client.aclose()
         _redis_client = None
 
 # Global engine for worker (created once)
@@ -64,10 +65,11 @@ async def get_worker_engine() -> async_sessionmaker[AsyncSession]:
 
 async def close_worker_engine() -> None:
     """Close the worker engine."""
-    global _engine
+    global _engine, _session_factory
     if _engine:
         await _engine.dispose()
         _engine = None
+        _session_factory = None
 
 
 def detect_encoding_and_delimiter(content: bytes) -> tuple[str, str]:
@@ -146,9 +148,6 @@ def parse_amount(amount_str: str, currency: str) -> int:  # noqa: PLR0912
         raise ValueError(f"Invalid amount: {amount_str}") from e
     else:
         return amount_minor
-
-
-from datetime import date, datetime
 
 
 def parse_date(date_str: str) -> date:
@@ -242,11 +241,11 @@ async def _get_user_categories(session: AsyncSession, user_id: UUID) -> dict[str
     return {c.name.lower(): c for c in result.scalars().all()}
 
 
-async def _get_user_categories_by_id(session: AsyncSession, user_id: UUID) -> dict[UUID, Category]:
-    """Get all categories for a user, keyed by UUID."""
+async def _get_user_categories_by_id(session: AsyncSession, user_id: UUID) -> dict[str, Category]:
+    """Get all categories for a user, keyed by string UUID."""
     stmt = select(Category).where(Category.user_id == user_id)
     result = await session.execute(stmt)
-    return {c.id: c for c in result.scalars().all()}
+    return {str(c.id): c for c in result.scalars().all()}
 
 
 async def _get_user_rule_engine(session: AsyncSession, user_id: UUID) -> RuleEngine:
@@ -377,7 +376,7 @@ async def _read_and_parse_csv(file_path: Path) -> _ReadCsvResult:
     return rows, encoding, delimiter
 
 
-async def _process_batch(  # noqa: PLR0915
+async def _process_batch(  # noqa: PLR0912, PLR0915
     session: AsyncSession,
     job: ImportJob,
     batch: list[dict[str, str]],
@@ -385,7 +384,7 @@ async def _process_batch(  # noqa: PLR0915
     currency: str,
     mapping: dict[str, str],
     categories_by_name: dict[str, Category],
-    categories_by_id: dict[UUID, Category],
+    categories_by_id: dict[str, Category],
     rule_engine: RuleEngine,
     seen_keys: dict[_OrdinalKey, int],
 ) -> tuple[int, int, dict[str, str]]:
@@ -393,10 +392,30 @@ async def _process_batch(  # noqa: PLR0915
 
     Returns: (inserted_count, duplicates_count, errors_dict)
     """
-    date_col = mapping.get("date", "date")
-    desc_col = mapping.get("description", "description")
-    amount_col = mapping.get("amount", "amount")
+    date_col = mapping.get("date") or "date"
+    desc_col = mapping.get("description") or "description"
+    amount_col = mapping.get("amount")
     category_col = mapping.get("category")
+
+    debit_col = mapping.get("debit")
+    credit_col = mapping.get("credit")
+    if not amount_col and not (debit_col and credit_col):
+        # Auto-detect debit/credit columns from CSV headers when amount is omitted.
+        headers_lower = {
+            str(key).lower().strip(): str(key) for key in (batch[0].keys() if batch else [])
+        }
+        debit_keywords = ["debit", "debe", "charge", "cargo", "withdrawal", "outflow"]
+        credit_keywords = ["credit", "haber", "deposit", "abono", "inflow"]
+        for keyword in debit_keywords:
+            match = next((orig for hl, orig in headers_lower.items() if keyword in hl), None)
+            if match:
+                debit_col = debit_col or match
+                break
+        for keyword in credit_keywords:
+            match = next((orig for hl, orig in headers_lower.items() if keyword in hl), None)
+            if match:
+                credit_col = credit_col or match
+                break
 
     # Build list of transaction data for bulk insert
     transactions_data = []
@@ -417,10 +436,20 @@ async def _process_batch(  # noqa: PLR0915
             if not description:
                 description = "Imported transaction"
 
-            amount_str = row.get(amount_col, "").strip()
-            if not amount_str:
-                raise ValueError(f"Missing amount in column '{amount_col}'")  # noqa: TRY301
-            amount_minor = parse_amount(amount_str, currency)
+            amount_str = (row.get(amount_col) or "").strip() if amount_col else ""
+            if amount_str:
+                amount_minor = parse_amount(amount_str, currency)
+            else:
+                debit_str = (row.get(debit_col) or "").strip() if debit_col else ""
+                credit_str = (row.get(credit_col) or "").strip() if credit_col else ""
+                if not debit_str and not credit_str:
+                    column = amount_col or "debit/credit"
+                    raise ValueError(f"Missing amount in column '{column}'")  # noqa: TRY301
+                amount_minor = 0
+                if credit_str:
+                    amount_minor += abs(parse_amount(credit_str, currency))
+                if debit_str:
+                    amount_minor -= abs(parse_amount(debit_str, currency))
 
             # Determine category from CSV mapping (explicit category column)
             category_id = _resolve_category_id(row, category_col, categories_by_name, amount_minor)
@@ -602,7 +631,8 @@ async def _publish_progress(job: ImportJob) -> None:
 
 async def _finalize_job(job: ImportJob, errors: dict[str, str]) -> ImportResult:
     """Finalize job status and return result."""
-    job.status = ImportStatus.DONE if not errors else ImportStatus.FAILED
+    no_successes = job.inserted == 0 and job.duplicates == 0
+    job.status = ImportStatus.FAILED if errors and no_successes else ImportStatus.DONE
     job.errors = errors
     # Note: session.flush() will be called by caller
 
@@ -641,45 +671,53 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
     session_factory = await get_worker_engine()
 
     async with session_factory() as session:
-        # Initialize job
-        job_or_error = await _init_job(session, UUID(job_id))
-        if isinstance(job_or_error, dict):
-            return job_or_error
-        job = job_or_error
+        try:
+            # Initialize job
+            job_or_error = await _init_job(session, UUID(job_id))
+            if isinstance(job_or_error, dict):
+                await session.commit()
+                return job_or_error
+            job = job_or_error
 
-        # Validate file and account
-        file_account = await _validate_file_and_account(session, job)
-        if isinstance(file_account, dict):
-            return file_account
-        file_path, currency = file_account
+            # Validate file and account
+            file_account = await _validate_file_and_account(session, job)
+            if isinstance(file_account, dict):
+                await session.commit()
+                return file_account
+            file_path, currency = file_account
 
-        # Read and parse CSV
-        csv_result = await _read_and_parse_csv(file_path)
-        if isinstance(csv_result, dict):
-            job.status = ImportStatus.FAILED
-            job.errors = {"encoding": csv_result["error"]}
+            # Read and parse CSV
+            csv_result = await _read_and_parse_csv(file_path)
+            if isinstance(csv_result, dict):
+                job.status = ImportStatus.FAILED
+                job.errors = {"encoding": csv_result["error"]}
+                await session.flush()
+                await session.commit()
+                await _publish_progress(job)
+                return csv_result
+
+            rows, _encoding, _delimiter = csv_result
+
+            # Pre-load categories for this user
+            categories = await _get_user_categories(session, job.user_id)
+
+            # Process rows in batches
+            errors = await _process_rows(
+                session, job, rows, currency, job.mapping, categories
+            )
+
+            # Finalize job
+            result = await _finalize_job(job, errors)
             await session.flush()
+            await session.commit()
+
+            # Publish final progress
             await _publish_progress(job)
-            return csv_result
-
-        rows, _encoding, _delimiter = csv_result
-
-        # Pre-load categories for this user
-        categories = await _get_user_categories(session, job.user_id)
-
-        # Process rows in batches
-        errors = await _process_rows(
-            session, job, rows, currency, job.mapping, categories
-        )
-
-        # Finalize job
-        result = await _finalize_job(job, errors)
-        await session.flush()
-
-        # Publish final progress
-        await _publish_progress(job)
-
-        return result
+        except Exception:
+            await session.rollback()
+            raise
+        else:
+            return result
 
 
 # Worker settings will import this

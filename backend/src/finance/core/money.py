@@ -61,12 +61,14 @@ class Money:
             raise TypeError(f"currency must be str, got {type(self.currency).__name__}")
         if len(self.currency) != 3:
             raise ValueError(f"currency must be 3-letter ISO 4217 code, got {self.currency!r}")
-        object.__setattr__(self, "currency", self.currency.upper())
+        object.__setattr__(self, "currency", self.currency.casefold().upper())
 
     @classmethod
     def get_decimals(cls, currency: str) -> int:
         """Get decimal places for a currency."""
-        return cls._CURRENCY_DECIMALS.get(currency.upper(), cls._DEFAULT_DECIMALS)
+        return cls._CURRENCY_DECIMALS.get(
+            currency.casefold().upper(), cls._DEFAULT_DECIMALS
+        )
 
     def __add__(self, other: "Money") -> "Money":
         if not isinstance(other, Money):
@@ -151,11 +153,11 @@ class Money:
             amount_str = parts[0]
             if currency is None:
                 raise ValueError("Currency must be provided when not in string")
-            curr = currency.upper()
+            curr = currency.casefold().upper()
         elif len(parts) == 2:
             amount_str, curr = parts
-            curr = curr.upper()
-            if currency is not None and curr != currency.upper():
+            curr = curr.casefold().upper()
+            if currency is not None and curr != currency.casefold().upper():
                 raise ValueError(f"Currency mismatch: {curr} != {currency}")
         else:
             raise ValueError(f"Invalid money format: {text!r}")
