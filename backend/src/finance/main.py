@@ -22,6 +22,7 @@ from finance.modules.imports.router import router as imports_router
 from finance.modules.reports.router import router as reports_router
 from finance.modules.transactions.router import router as transactions_router
 from finance.modules.transfers.router import router as transfers_router
+from finance.modules.websocket.router import router as websocket_router
 
 
 @asynccontextmanager
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
     app.include_router(budgets_router)
     app.include_router(imports_router)
     app.include_router(reports_router)
+    app.include_router(websocket_router)
 
     return app
 
