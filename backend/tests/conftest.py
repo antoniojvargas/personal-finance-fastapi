@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import tempfile
 from collections.abc import AsyncGenerator, Generator
+from pathlib import Path
 
 # Set test environment BEFORE any other imports
 os.environ.setdefault("APP_ENV", "test")
@@ -15,10 +17,13 @@ os.environ.setdefault("SMTP_USER", "test")
 os.environ.setdefault("SMTP_PASSWORD", "test")
 os.environ.setdefault("MAIL_FROM", "noreply@test.local")
 os.environ.setdefault("FRONTEND_URL", "http://localhost:5173")
-os.environ.setdefault("IMPORT_UPLOAD_DIR", "/tmp/uploads")
+os.environ.setdefault(
+    "IMPORT_UPLOAD_DIR", str(Path(tempfile.gettempdir()) / "finance-test-uploads")
+)
 
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -82,7 +87,7 @@ def setup_settings(database_url: str, redis_url: str) -> Generator[None, None, N
     """Configure settings for tests."""
     os.environ["DATABASE_URL"] = database_url
     os.environ["REDIS_URL"] = redis_url
-    os.environ["IMPORT_UPLOAD_DIR"] = "/tmp/uploads"
+    os.environ["IMPORT_UPLOAD_DIR"] = str(Path(tempfile.gettempdir()) / "finance-test-uploads")
     clear_settings_cache()
     yield
     clear_settings_cache()
@@ -138,12 +143,12 @@ def session_manager(redis_url: str) -> SessionManager:
 
 
 @pytest_asyncio.fixture
-async def async_client(
+async def test_app(
     session_factory: async_sessionmaker[AsyncSession],
     in_memory_mailer: InMemoryMailer,
     session_manager: SessionManager,
-) -> AsyncGenerator[AsyncClient, None]:
-    """Create async test client with overridden dependencies."""
+) -> AsyncGenerator[FastAPI, None]:
+    """Create test app with overridden dependencies."""
     from finance.core.mail import create_mailer
     from finance.core.sessions import get_session_manager
     from finance.db.engine import get_session
@@ -173,11 +178,41 @@ async def async_client(
     app.dependency_overrides[create_mailer] = override_create_mailer
     app.dependency_overrides[get_session_manager] = override_get_session_manager
 
-    transport = ASGITransport(app=app)
+    yield app
+
+    app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def async_client(test_app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
+    """Create async test client with overridden dependencies."""
+    transport = ASGITransport(app=test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
-    app.dependency_overrides.clear()
+
+@pytest.fixture(autouse=True)
+def restore_environment() -> Generator[None, None, None]:
+    """Restore environment variables and clear cached settings after each test."""
+    snapshot = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(snapshot)
+    clear_settings_cache()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def reset_global_clients() -> AsyncGenerator[None, None]:
+    """Close global Redis/DB clients created per event loop in worker/modules."""
+    yield
+    from finance.core.event_publisher import close_event_publisher
+    from finance.modules.websocket.router import close_redis_client as close_ws_redis
+    from finance.worker.jobs import close_redis_client, close_worker_engine
+
+    await close_redis_client()
+    await close_worker_engine()
+    await close_ws_redis()
+    await close_event_publisher()
 
 
 @pytest.fixture

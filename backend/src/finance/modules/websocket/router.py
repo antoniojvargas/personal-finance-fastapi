@@ -11,6 +11,7 @@ import redis.asyncio as redis
 from fastapi import APIRouter, Cookie, Depends, WebSocket, WebSocketException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.websockets import WebSocketDisconnect
 
 from finance.core.config import get_settings
 from finance.core.logging import get_logger
@@ -253,12 +254,13 @@ async def websocket_endpoint(
         # Check for exceptions
         _raise_first_exception(done)
 
-    except WebSocketException:
-        # Re-raise WebSocketException to close with proper code
-        raise
+    except (WebSocketException, WebSocketDisconnect):
+        # Normal disconnect or auth rejection - nothing to send to client
+        pass
     except Exception as e:
         logger.warning("websocket_error", user_id=str(user.id), error=str(e))
-        await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+        with suppress(Exception):
+            await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
     finally:
         await _unsubscribe_channels(pubsub, str(user.id))
         logger.info("websocket_disconnected", user_id=str(user.id))

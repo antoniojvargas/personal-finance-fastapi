@@ -119,6 +119,8 @@ def _load_raw_settings() -> dict[str, Any]:
             "MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR", 20
         ),
         "session_ttl_days": _get_env_int("SESSION_TTL_DAYS", 30),
+        "import_upload_dir": _get_env("IMPORT_UPLOAD_DIR"),
+        "import_max_file_size_mb": _get_env_int("IMPORT_MAX_FILE_SIZE_MB", 5),
     }
 
 
