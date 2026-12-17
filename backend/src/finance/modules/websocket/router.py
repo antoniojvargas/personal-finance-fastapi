@@ -182,6 +182,36 @@ def _raise_first_exception(tasks: set[asyncio.Task[Any]]) -> None:
             raise exc
 
 
+# Ping interval and timeout configuration
+PING_INTERVAL_SECONDS = 25
+PONG_TIMEOUT_SECONDS = 10
+
+
+async def _ping_task(websocket: WebSocket, user_id: str) -> None:
+    """Send periodic pings and close connection if no pong received."""
+    try:
+        while True:
+            await asyncio.sleep(PING_INTERVAL_SECONDS)
+            try:
+                # Send ping and wait for pong with timeout
+                pong_waiter = websocket.send_ping()  # type: ignore[attr-defined]
+                await asyncio.wait_for(pong_waiter, timeout=PONG_TIMEOUT_SECONDS)
+                logger.debug("websocket_pong_received", user_id=user_id)
+            except TimeoutError:
+                logger.warning("websocket_ping_timeout", user_id=user_id)
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                break
+            except Exception as e:
+                logger.warning("websocket_ping_error", user_id=user_id, error=str(e))
+                await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+                break
+    except asyncio.CancelledError:
+        # Task cancelled normally on disconnect
+        pass
+    except Exception as e:
+        logger.warning("websocket_ping_task_error", user_id=user_id, error=str(e))
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
@@ -192,6 +222,7 @@ async def websocket_endpoint(
     Authenticates using session cookie and validates Origin header.
     Subscribes to import:{user_id} and ledger:{user_id} Redis channels.
     Forwards messages as JSON { type, payload }.
+    Sends periodic pings every 25s, closes if no pong within 10s.
     """
     await websocket.accept()
     client_host = websocket.client.host if websocket.client else "unknown"
@@ -202,17 +233,18 @@ async def websocket_endpoint(
     pubsub = await _subscribe_channels(redis_client, str(user.id))
 
     try:
-        # Run Redis listener and client listener concurrently
+        # Run Redis listener, client listener, and ping task concurrently
         redis_task = asyncio.create_task(_receive_from_redis(pubsub, websocket, str(user.id)))
         client_task = asyncio.create_task(_receive_from_client(websocket, str(user.id)))
+        ping_task = asyncio.create_task(_ping_task(websocket, str(user.id)))
 
-        # Wait for either task to complete (connection closed)
+        # Wait for any task to complete (connection closed)
         done, pending = await asyncio.wait(
-            [redis_task, client_task],
+            [redis_task, client_task, ping_task],
             return_when=asyncio.FIRST_COMPLETED,
         )
 
-        # Cancel remaining task
+        # Cancel remaining tasks
         for task in pending:
             task.cancel()
             with suppress(asyncio.CancelledError):
