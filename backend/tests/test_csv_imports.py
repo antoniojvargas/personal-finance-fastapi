@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from pathlib import Path
@@ -15,8 +14,6 @@ from httpx import AsyncClient
 
 from finance.core.config import Settings
 from finance.core.mail import InMemoryMailer
-from finance.modules.imports.models import ImportJob, ImportStatus
-
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "csv"
 
