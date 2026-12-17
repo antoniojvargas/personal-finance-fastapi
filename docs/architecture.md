@@ -220,8 +220,8 @@ On each authenticated request:
 ### Real-time
 - WebSocket `/api/ws` authenticated via same session cookie
 - Redis Pub/Sub channels: `import:{user_id}`, `ledger:{user_id}`
-- Multi-replica ready (Pub/Sub fans out)
-- Best-effort delivery; source of truth is REST API
+- **Multi-replica**: because all replicas publish and subscribe through the shared Redis Pub/Sub, real-time updates already work with multiple backend replicas — a client may be connected to any replica and still receive events for its user
+- **Best-effort delivery**: Pub/Sub is fire-and-forget (no persistence, acknowledgement, ordering guarantee, or replay after disconnect). The source of truth is the REST API; clients should treat WebSocket messages as hints and re-fetch/reconcile state through the API (on reconnect and as needed)
 
 ### Database
 - Async SQLAlchemy 2.0 + asyncpg
