@@ -15,6 +15,7 @@ os.environ.setdefault("SMTP_USER", "test")
 os.environ.setdefault("SMTP_PASSWORD", "test")
 os.environ.setdefault("MAIL_FROM", "noreply@test.local")
 os.environ.setdefault("FRONTEND_URL", "http://localhost:5173")
+os.environ.setdefault("IMPORT_UPLOAD_DIR", "/tmp/uploads")
 
 import pytest
 import pytest_asyncio
@@ -81,6 +82,7 @@ def setup_settings(database_url: str, redis_url: str) -> Generator[None, None, N
     """Configure settings for tests."""
     os.environ["DATABASE_URL"] = database_url
     os.environ["REDIS_URL"] = redis_url
+    os.environ["IMPORT_UPLOAD_DIR"] = "/tmp/uploads"
     clear_settings_cache()
     yield
     clear_settings_cache()

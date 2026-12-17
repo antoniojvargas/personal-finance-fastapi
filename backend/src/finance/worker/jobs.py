@@ -1,0 +1,686 @@
+"""arq job functions for background processing."""
+
+import asyncio
+import csv
+import hashlib
+import json
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from pathlib import Path
+from uuid import UUID
+
+import chardet
+import redis.asyncio as redis
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from finance.core.config import get_settings
+from finance.core.logging import get_logger
+from finance.core.money import Money
+from finance.modules.accounts.models import Account
+from finance.modules.categories.models import Category, CategoryRule
+from finance.modules.categories.rule_engine import MatchResult, Rule, RuleEngine
+from finance.modules.imports.models import ImportJob, ImportStatus
+from finance.modules.transactions.models import Transaction
+
+logger = get_logger(__name__)
+
+ImportResult = dict[str, str | int | dict[str, str]]
+
+# Global Redis client for Pub/Sub
+_redis_client: redis.Redis | None = None
+
+
+async def get_redis_client() -> redis.Redis:
+    """Get or create Redis client for Pub/Sub."""
+    global _redis_client
+    if _redis_client is None:
+        settings = get_settings()
+        _redis_client = redis.from_url(settings.resolved_redis_url, decode_responses=True)  # type: ignore[no-untyped-call]
+    return _redis_client
+
+
+async def close_redis_client() -> None:
+    """Close Redis client."""
+    global _redis_client
+    if _redis_client:
+        await _redis_client.close()
+        _redis_client = None
+
+# Global engine for worker (created once)
+_engine = None
+_session_factory = None
+
+
+async def get_worker_engine() -> async_sessionmaker[AsyncSession]:
+    """Get or create the async engine for worker."""
+    global _engine, _session_factory
+    if _engine is None:
+        settings = get_settings()
+        _engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+        _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
+    return _session_factory
+
+
+async def close_worker_engine() -> None:
+    """Close the worker engine."""
+    global _engine
+    if _engine:
+        await _engine.dispose()
+        _engine = None
+
+
+def detect_encoding_and_delimiter(content: bytes) -> tuple[str, str]:
+    """Detect file encoding and CSV delimiter."""
+    detected = chardet.detect(content)
+    encoding = detected.get("encoding") or "utf-8"
+
+    encoding = encoding.lower()
+    if encoding in ("ascii", "utf-8", "utf8"):
+        encoding = "utf-8"
+    elif encoding in ("latin-1", "iso-8859-1", "iso8859-1"):
+        encoding = "latin-1"
+    elif encoding in ("cp1252", "windows-1252"):
+        encoding = "cp1252"
+
+    try:
+        sample = content[:10000].decode(encoding, errors="replace")
+    except Exception:
+        sample = content[:10000].decode("utf-8", errors="replace")
+        encoding = "utf-8"
+
+    delimiters = [",", ";", "\t", "|"]
+    delimiter_counts: dict[str, int] = {d: sample.count(d) for d in delimiters}
+    delimiter = max(delimiter_counts, key=lambda k: delimiter_counts[k])
+
+    if delimiter_counts[delimiter] == 0:
+        delimiter = ","
+
+    return encoding, delimiter
+
+
+def parse_amount(amount_str: str, currency: str) -> int:  # noqa: PLR0912
+    """Parse amount string to minor units."""
+    # Handle various formats: "1,234.56", "1.234,56", "1234.56", "-1,234.56"
+    amount_str = amount_str.strip()
+
+    # Detect decimal separator
+    has_comma = "," in amount_str
+    has_dot = "." in amount_str
+
+    if has_comma and has_dot:
+        # Both present - last one is decimal separator
+        if amount_str.rfind(",") > amount_str.rfind("."):
+            # Comma is decimal separator
+            amount_str = amount_str.replace(".", "").replace(",", ".")
+        else:
+            # Dot is decimal separator
+            amount_str = amount_str.replace(",", "")
+    elif has_comma:
+        # Only comma - could be decimal or thousands
+        # If only one comma and 1-2 digits after, treat as decimal
+        parts = amount_str.split(",")
+        if len(parts) == 2 and len(parts[1]) <= 2:
+            amount_str = amount_str.replace(",", ".")
+        else:
+            amount_str = amount_str.replace(",", "")
+    elif has_dot:
+        # Only dot - could be decimal or thousands
+        parts = amount_str.split(".")
+        if len(parts) == 2 and len(parts[1]) <= 2:
+            pass  # Keep as decimal
+        else:
+            amount_str = amount_str.replace(".", "")
+
+    try:
+        decimal_value = Decimal(amount_str)
+        decimals = Money.get_decimals(currency)
+        if decimals > 0:
+            multiplier = Decimal(10**decimals)
+            amount_minor = int(
+                (decimal_value * multiplier).quantize(Decimal("1"), rounding=ROUND_HALF_EVEN)
+            )
+        else:
+            amount_minor = int(decimal_value.quantize(Decimal("1"), rounding=ROUND_HALF_EVEN))
+    except (InvalidOperation, ValueError) as e:
+        raise ValueError(f"Invalid amount: {amount_str}") from e
+    else:
+        return amount_minor
+
+
+from datetime import date, datetime
+
+
+def parse_date(date_str: str) -> date:
+    """Parse date string to date object."""
+    date_str = date_str.strip()
+
+    # Try common formats
+    formats = [
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+        "%d.%m.%Y",
+        "%Y/%m/%d",
+        "%d-%m-%Y",
+        "%m-%d-%Y",
+    ]
+
+    for fmt in formats:
+        try:
+            return datetime.strptime(date_str, fmt).date()
+        except ValueError:
+            continue
+
+    raise ValueError(f"Invalid date format: {date_str}")
+
+
+def normalize_description(description: str) -> str:
+    """Normalize description for hash calculation.
+
+    Lowercases, strips whitespace, collapses multiple spaces.
+    """
+    import re
+
+    # Lowercase and strip
+    normalized = description.lower().strip()
+    # Collapse multiple whitespace characters
+    return re.sub(r"\s+", " ", normalized)
+
+
+def compute_import_hash(
+    booked_on: date, amount_minor: int, normalized_description: str, ordinal: int
+) -> str:
+    """Compute SHA-256 import hash for deduplication.
+
+    The hash is computed from:
+    - booked_on (YYYY-MM-DD)
+    - amount_minor (signed integer in minor units)
+    - normalized_description (lowercased, whitespace collapsed)
+    - ordinal (repetition count of this exact combination in the file)
+
+    The ordinal is necessary because two identical transactions
+    (e.g., two coffees at the same cafe for the same amount on the same day)
+    are distinct movements and should both be imported. Without the ordinal,
+    they would produce the same hash and the second would be incorrectly
+    treated as a duplicate.
+    """
+    # Use a delimiter that won't appear in normalized data
+    booked_on_str = booked_on.isoformat()
+    data = f"{booked_on_str}|{amount_minor}|{normalized_description}|{ordinal}"
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+async def _read_file_async(file_path: Path) -> bytes:
+    """Read file content asynchronously."""
+    return await asyncio.to_thread(file_path.read_bytes)
+
+
+async def _file_exists_async(file_path: Path) -> bool:
+    """Check if file exists asynchronously."""
+    return await asyncio.to_thread(file_path.exists)
+
+
+async def _get_import_job(session: AsyncSession, job_id: UUID) -> ImportJob | None:
+    """Get import job by ID."""
+    stmt = select(ImportJob).where(ImportJob.id == job_id)
+    result = await session.execute(stmt)
+    return result.scalar_one_or_none()
+
+
+async def _get_account(session: AsyncSession, account_id: UUID) -> Account | None:
+    """Get account by ID."""
+    stmt = select(Account).where(Account.id == account_id)
+    result = await session.execute(stmt)
+    return result.scalar_one_or_none()
+
+
+async def _get_user_categories(session: AsyncSession, user_id: UUID) -> dict[str, Category]:
+    """Get all categories for a user, keyed by lowercase name."""
+    stmt = select(Category).where(Category.user_id == user_id)
+    result = await session.execute(stmt)
+    return {c.name.lower(): c for c in result.scalars().all()}
+
+
+async def _get_user_categories_by_id(session: AsyncSession, user_id: UUID) -> dict[UUID, Category]:
+    """Get all categories for a user, keyed by UUID."""
+    stmt = select(Category).where(Category.user_id == user_id)
+    result = await session.execute(stmt)
+    return {c.id: c for c in result.scalars().all()}
+
+
+async def _get_user_rule_engine(session: AsyncSession, user_id: UUID) -> RuleEngine:
+    """Load user's categorization rules and build a RuleEngine."""
+    stmt = (
+        select(CategoryRule)
+        .where(CategoryRule.user_id == user_id)
+        .order_by(CategoryRule.priority.desc())
+    )
+    result = await session.execute(stmt)
+    rules = result.scalars().all()
+
+    from finance.modules.categories.models import MatchType
+
+    rule_objects = [
+        Rule(
+            id=str(r.id),
+            pattern=r.pattern,
+            match_type=MatchType(r.match_type),
+            category_id=str(r.category_id),
+            priority=r.priority,
+        )
+        for r in rules
+    ]
+    return RuleEngine(rule_objects)
+
+
+def _resolve_category_id(
+    row: dict[str, str],
+    category_col: str | None,
+    categories: dict[str, Category],
+    amount_minor: int,
+) -> UUID | None:
+    """Resolve category ID from row and category mapping."""
+    if not category_col or category_col not in row:
+        return None
+
+    cat_name = row[category_col].strip().lower()
+    if not cat_name:
+        return None
+
+    category = categories.get(cat_name)
+    if not category:
+        return None
+
+    # Match category kind with amount sign
+    if category.kind == "expense" and amount_minor < 0:
+        return category.id
+    if category.kind == "income" and amount_minor > 0:
+        return category.id
+
+    return None
+
+
+async def _init_job(session: AsyncSession, job_id: UUID) -> ImportJob | ImportResult:
+    """Initialize job and validate it can be processed."""
+    job = await _get_import_job(session, job_id)
+
+    if not job:
+        logger.error("import_job_not_found", job_id=str(job_id))
+        return {"status": "failed", "error": "Job not found"}
+
+    if job.status != ImportStatus.PENDING:
+        logger.warning("import_job_not_pending", job_id=str(job_id), status=job.status)
+        return {"status": "skipped", "reason": f"Job status is {job.status}"}
+
+    # Update status to running
+    job.status = ImportStatus.RUNNING
+    job.processed = 0
+    job.inserted = 0
+    job.duplicates = 0
+    job.errors = {}
+    await session.flush()
+    await _publish_progress(job)
+
+    return job
+
+
+async def _validate_file_and_account(
+    session: AsyncSession, job: ImportJob
+) -> tuple[Path, str] | ImportResult:
+    """Validate file exists and get account currency."""
+    if job.file_path is None:
+        job.status = ImportStatus.FAILED
+        job.errors = {"file": "File path is None"}
+        await session.flush()
+        await _publish_progress(job)
+        return {"status": "failed", "error": "File path is None"}
+
+    file_path = Path(job.file_path)
+    if not await _file_exists_async(file_path):
+        job.status = ImportStatus.FAILED
+        job.errors = {"file": "File not found"}
+        await session.flush()
+        logger.error("import_file_not_found", job_id=str(job.id), file_path=str(file_path))
+        await _publish_progress(job)
+        return {"status": "failed", "error": "File not found"}
+
+    account = await _get_account(session, job.account_id)
+    if not account:
+        job.status = ImportStatus.FAILED
+        job.errors = {"account": "Account not found"}
+        await session.flush()
+        await _publish_progress(job)
+        return {"status": "failed", "error": "Account not found"}
+
+    return file_path, account.currency
+
+
+type _CsvRows = list[dict[str, str]]
+type _ReadCsvResult = tuple[_CsvRows, str, str] | ImportResult
+type _OrdinalKey = tuple[str, int, str]  # (booked_on, amount_minor, norm_desc)
+
+
+async def _read_and_parse_csv(file_path: Path) -> _ReadCsvResult:
+    """Read file and parse CSV content."""
+    content = await _read_file_async(file_path)
+    encoding, delimiter = detect_encoding_and_delimiter(content)
+
+    try:
+        text_content = content.decode(encoding, errors="replace")
+    except Exception as e:
+        return {"status": "failed", "error": f"Encoding error: {e}"}
+
+    reader = csv.DictReader(text_content.splitlines(), delimiter=delimiter)
+    rows = list(reader)
+
+    return rows, encoding, delimiter
+
+
+async def _process_batch(  # noqa: PLR0915
+    session: AsyncSession,
+    job: ImportJob,
+    batch: list[dict[str, str]],
+    start_idx: int,
+    currency: str,
+    mapping: dict[str, str],
+    categories_by_name: dict[str, Category],
+    categories_by_id: dict[UUID, Category],
+    rule_engine: RuleEngine,
+    seen_keys: dict[_OrdinalKey, int],
+) -> tuple[int, int, dict[str, str]]:
+    """Process a batch of rows using bulk insert with ON CONFLICT DO NOTHING.
+
+    Returns: (inserted_count, duplicates_count, errors_dict)
+    """
+    date_col = mapping.get("date", "date")
+    desc_col = mapping.get("description", "description")
+    amount_col = mapping.get("amount", "amount")
+    category_col = mapping.get("category")
+
+    # Build list of transaction data for bulk insert
+    transactions_data = []
+    errors: dict[str, str] = {}
+
+    for batch_idx, row in enumerate(batch):
+        file_row_idx = start_idx + batch_idx + 1
+        job.processed = file_row_idx
+
+        try:
+            # Parse row
+            date_str = row.get(date_col, "").strip()
+            if not date_str:
+                raise ValueError(f"Missing date in column '{date_col}'")  # noqa: TRY301
+            booked_on = parse_date(date_str)
+
+            description = row.get(desc_col, "").strip()
+            if not description:
+                description = "Imported transaction"
+
+            amount_str = row.get(amount_col, "").strip()
+            if not amount_str:
+                raise ValueError(f"Missing amount in column '{amount_col}'")  # noqa: TRY301
+            amount_minor = parse_amount(amount_str, currency)
+
+            # Determine category from CSV mapping (explicit category column)
+            category_id = _resolve_category_id(row, category_col, categories_by_name, amount_minor)
+
+            # Apply categorization rules if no explicit category was found
+            if category_id is None:
+                match_result: MatchResult = rule_engine.match(description)
+                if match_result.matched and match_result.category_id:
+                    matched_category = categories_by_id.get(match_result.category_id)
+                    # Validate category kind matches amount sign
+                    if matched_category:
+                        if (matched_category.kind == "expense" and amount_minor < 0) or (
+                            matched_category.kind == "income" and amount_minor > 0
+                        ):
+                            category_id = matched_category.id
+                        else:
+                            # Category kind doesn't match amount sign - log but don't fail
+                            error_key = f"row_{file_row_idx}_category"
+                            errors[error_key] = (
+                                f"Rule matched category '{matched_category.name}' but "
+                                f"kind '{matched_category.kind}' doesn't match amount sign"
+                            )
+                            logger.warning(
+                                "import_category_kind_mismatch",
+                                job_id=str(job.id),
+                                row=file_row_idx,
+                                category=matched_category.name,
+                                kind=matched_category.kind,
+                                amount_minor=amount_minor,
+                            )
+                    else:
+                        # Matched category not found in loaded categories
+                        error_key = f"row_{file_row_idx}_category"
+                        errors[error_key] = "Matched category not found"
+                        logger.warning(
+                            "import_category_not_found",
+                            job_id=str(job.id),
+                            row=file_row_idx,
+                            category_id=match_result.category_id,
+                        )
+
+            # Normalize description for hash
+            norm_desc = normalize_description(description)
+
+            # Track ordinal for this (booked_on, amount_minor, norm_desc) combination
+            key = (booked_on, amount_minor, norm_desc)
+            ordinal = seen_keys.get(key, 0) + 1
+            seen_keys[key] = ordinal
+
+            # Compute import hash
+            import_hash = compute_import_hash(booked_on, amount_minor, norm_desc, ordinal)
+
+            transactions_data.append(
+                {
+                    "user_id": job.user_id,
+                    "account_id": job.account_id,
+                    "category_id": category_id,
+                    "booked_on": booked_on,
+                    "amount_minor": amount_minor,
+                    "description": description,
+                    "import_hash": import_hash,
+                }
+            )
+
+        except Exception as e:
+            error_key = f"row_{file_row_idx}"
+            errors[error_key] = str(e)
+            logger.warning("import_row_error", job_id=str(job.id), row=file_row_idx, error=str(e))
+
+    if not transactions_data:
+        return 0, 0, errors
+
+    # Bulk insert with ON CONFLICT DO NOTHING on (account_id, import_hash)
+    # The unique constraint uq_transactions_account_import_hash handles deduplication
+    # Use RETURNING id to get count of actually inserted rows
+    stmt = (
+        pg_insert(Transaction)
+        .values(transactions_data)
+        .on_conflict_do_nothing(
+            index_elements=["account_id", "import_hash"],
+        )
+        .returning(Transaction.id)
+    )
+    result = await session.execute(stmt)
+
+    # Count of returned rows = actually inserted
+    inserted = len(result.scalars().all())
+    duplicates = len(transactions_data) - inserted
+
+    return inserted, duplicates, errors
+
+
+async def _process_rows(
+    session: AsyncSession,
+    job: ImportJob,
+    rows: list[dict[str, str]],
+    currency: str,
+    mapping: dict[str, str],
+    categories_by_name: dict[str, Category],
+) -> dict[str, str]:
+    """Process all CSV rows in batches of 500 using bulk insert."""
+    job.total = len(rows)
+    await session.flush()
+
+    # Load user's categorization rules
+    rule_engine = await _get_user_rule_engine(session, job.user_id)
+
+    # Load categories by ID for rule engine matching (rules return category_id)
+    categories_by_id = await _get_user_categories_by_id(session, job.user_id)
+
+    errors: dict[str, str] = {}
+    seen_keys: dict[_OrdinalKey, int] = {}
+
+    # Process in batches of 500
+    batch_size = 500
+    total_inserted = 0
+    total_duplicates = 0
+
+    for batch_start in range(0, len(rows), batch_size):
+        batch = rows[batch_start : batch_start + batch_size]
+
+        inserted, duplicates, batch_errors = await _process_batch(
+            session,
+            job,
+            batch,
+            batch_start,
+            currency,
+            mapping,
+            categories_by_name,
+            categories_by_id,
+            rule_engine,
+            seen_keys,
+        )
+
+        total_inserted += inserted
+        total_duplicates += duplicates
+        errors.update(batch_errors)
+
+        job.inserted = total_inserted
+        job.duplicates = total_duplicates
+
+        # Flush after each batch
+        await session.flush()
+
+        # Publish progress to Redis Pub/Sub
+        await _publish_progress(job)
+
+        logger.info(
+            "import_batch_completed",
+            job_id=str(job.id),
+            batch_start=batch_start,
+            batch_size=len(batch),
+            inserted=inserted,
+            duplicates=duplicates,
+        )
+
+    return errors
+
+
+async def _publish_progress(job: ImportJob) -> None:
+    """Publish import job progress to Redis Pub/Sub channel."""
+    try:
+        redis_client = await get_redis_client()
+        channel = f"import:{job.user_id}"
+        payload = {
+            "job_id": str(job.id),
+            "status": job.status,
+            "total": job.total,
+            "processed": job.processed,
+            "inserted": job.inserted,
+            "duplicates": job.duplicates,
+            "errors_count": len(job.errors),
+        }
+        await redis_client.publish(channel, json.dumps(payload))
+    except Exception as e:
+        # Don't fail the import if Pub/Sub fails
+        logger.warning("import_progress_publish_failed", job_id=str(job.id), error=str(e))
+
+
+async def _finalize_job(job: ImportJob, errors: dict[str, str]) -> ImportResult:
+    """Finalize job status and return result."""
+    job.status = ImportStatus.DONE if not errors else ImportStatus.FAILED
+    job.errors = errors
+    # Note: session.flush() will be called by caller
+
+    logger.info(
+        "import_job_completed",
+        job_id=str(job.id),
+        status=job.status,
+        total=job.total,
+        processed=job.processed,
+        inserted=job.inserted,
+        duplicates=job.duplicates,
+        errors_count=len(errors),
+    )
+
+    return {
+        "status": job.status,
+        "total": job.total,
+        "processed": job.processed,
+        "inserted": job.inserted,
+        "duplicates": job.duplicates,
+        "errors": errors,
+    }
+
+
+async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
+    """
+    Process CSV import job.
+
+    Expected mapping keys (all optional, defaults shown):
+    - date: column for transaction date (default: "date")
+    - description: column for description (default: "description")
+    - amount: column for amount (default: "amount")
+    - category: column for category name (optional)
+    - type: column for transaction type "income"/"expense" (optional, inferred from amount sign)
+    """
+    session_factory = await get_worker_engine()
+
+    async with session_factory() as session:
+        # Initialize job
+        job_or_error = await _init_job(session, UUID(job_id))
+        if isinstance(job_or_error, dict):
+            return job_or_error
+        job = job_or_error
+
+        # Validate file and account
+        file_account = await _validate_file_and_account(session, job)
+        if isinstance(file_account, dict):
+            return file_account
+        file_path, currency = file_account
+
+        # Read and parse CSV
+        csv_result = await _read_and_parse_csv(file_path)
+        if isinstance(csv_result, dict):
+            job.status = ImportStatus.FAILED
+            job.errors = {"encoding": csv_result["error"]}
+            await session.flush()
+            await _publish_progress(job)
+            return csv_result
+
+        rows, _encoding, _delimiter = csv_result
+
+        # Pre-load categories for this user
+        categories = await _get_user_categories(session, job.user_id)
+
+        # Process rows in batches
+        errors = await _process_rows(
+            session, job, rows, currency, job.mapping, categories
+        )
+
+        # Finalize job
+        result = await _finalize_job(job, errors)
+        await session.flush()
+
+        # Publish final progress
+        await _publish_progress(job)
+
+        return result
+
+
+# Worker settings will import this
+WorkerFunctions = [process_csv_import]

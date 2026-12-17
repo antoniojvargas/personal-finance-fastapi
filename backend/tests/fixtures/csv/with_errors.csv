@@ -1,0 +1,8 @@
+Fecha,Concepto,Importe
+2024-01-15,Transferencia recibida,1500.00
+2024-01-16,Pago en comercio,-50.25
+,Concepto sin fecha,100.00
+2024-01-18,Concepto sin importe,
+2024-01-19,Otro pago,-200.00
+fecha invalida,Concepto con fecha mala,50.00
+2024-01-20,Ultimo valido,-75.00

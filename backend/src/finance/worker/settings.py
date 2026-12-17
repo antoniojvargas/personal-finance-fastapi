@@ -1,7 +1,8 @@
-from arq import WorkerSettings
 from arq.connections import RedisSettings
+from arq.typing import WorkerSettingsBase
 
 from finance.core.config import get_settings
+from finance.worker.jobs import WorkerFunctions
 
 
 def get_redis_settings() -> RedisSettings:
@@ -9,9 +10,9 @@ def get_redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(settings.resolved_redis_url)
 
 
-class Settings(WorkerSettings):
+class Settings(WorkerSettingsBase):
     redis_settings = get_redis_settings()
-    functions = []  # Will be populated with actual job functions
+    functions = WorkerFunctions
     queue_name = "finance"
     job_timeout = 300  # 5 minutes
     keep_result = 86400  # 24 hours
