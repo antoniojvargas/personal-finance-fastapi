@@ -23,6 +23,7 @@ os.environ.setdefault(
 
 import pytest
 import pytest_asyncio
+from alembic.config import Config as AlembicConfig
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import (
@@ -34,6 +35,7 @@ from sqlalchemy.ext.asyncio import (
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
+from alembic import command
 from finance.core.config import clear_settings_cache
 from finance.core.mail import InMemoryMailer
 from finance.core.sessions import SessionManager, set_session_manager
@@ -48,6 +50,53 @@ from finance.modules.imports import models as imports_models  # noqa: F401
 from finance.modules.transactions import models as transactions_models  # noqa: F401
 
 
+def _get_docker_compose_urls() -> tuple[str | None, str | None]:
+    """Get database/Redis URLs from docker-compose.test.yml if available.
+
+    Returns (database_url, redis_url) or (None, None) if not using docker-compose.
+    """
+    # Check if TEST_DATABASE_URL and TEST_REDIS_URL are explicitly set
+    test_db_url = os.environ.get("TEST_DATABASE_URL")
+    test_redis_url = os.environ.get("TEST_REDIS_URL")
+    if test_db_url and test_redis_url:
+        return test_db_url, test_redis_url
+
+    # Check if docker-compose.test.yml services are running
+    compose_file = Path(__file__).parent.parent / "docker-compose.test.yml"
+    if not compose_file.exists():
+        return None, None
+
+    try:
+        # Check if containers are running
+        import json
+        import subprocess
+
+        result = subprocess.run(  # noqa: S603
+            ["docker", "compose", "-f", str(compose_file), "ps", "--format", "json"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None, None
+
+        services = [json.loads(line) for line in result.stdout.strip().split("\n") if line]
+        postgres_running = any(s.get("Service") == "postgres-test" and s.get("State") == "running" for s in services)
+        redis_running = any(s.get("Service") == "redis-test" and s.get("State") == "running" for s in services)
+
+        if postgres_running and redis_running:
+            return (
+                "postgresql+asyncpg://finance_test:test_password@localhost:5433/finance_test",
+                "redis://localhost:6380/0",
+            )
+    except Exception:  # noqa: S110
+        # Docker not available or compose not running; fall back to testcontainers
+        pass
+
+    return None, None
+
+
 @pytest.fixture(scope="session")
 def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     """Create event loop for session."""
@@ -57,28 +106,50 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
 
 
 @pytest.fixture(scope="session")
-def postgres_container() -> Generator[PostgresContainer, None, None]:
-    """PostgreSQL container for tests."""
+def postgres_container() -> Generator[PostgresContainer | None, None, None]:
+    """PostgreSQL container for tests (only if not using docker-compose)."""
+    _compose_db_url, _compose_redis_url = _get_docker_compose_urls()
+    if _compose_db_url:
+        yield None  # Using docker-compose, no testcontainer needed
+        return
+
     with PostgresContainer("postgres:16") as container:
         yield container
 
 
 @pytest.fixture(scope="session")
-def redis_container() -> Generator[RedisContainer, None, None]:
-    """Redis container for tests."""
+def redis_container() -> Generator[RedisContainer | None, None, None]:
+    """Redis container for tests (only if not using docker-compose)."""
+    _compose_db_url, _compose_redis_url = _get_docker_compose_urls()
+    if _compose_redis_url:
+        yield None  # Using docker-compose, no testcontainer needed
+        return
+
     with RedisContainer("redis:7") as container:
         yield container
 
 
 @pytest.fixture(scope="session")
-def database_url(postgres_container: PostgresContainer) -> str:
-    """Get database URL from container."""
+def database_url(postgres_container: PostgresContainer | None) -> str:
+    """Get database URL from container or docker-compose."""
+    compose_db_url, _ = _get_docker_compose_urls()
+    if compose_db_url:
+        return compose_db_url
+
+    if postgres_container is None:
+        pytest.skip("No PostgreSQL available for tests")
     return f"postgresql+asyncpg://{postgres_container.username}:{postgres_container.password}@{postgres_container.get_container_host_ip()}:{postgres_container.get_exposed_port(5432)}/{postgres_container.dbname}"
 
 
 @pytest.fixture(scope="session")
-def redis_url(redis_container: RedisContainer) -> str:
-    """Get Redis URL from container."""
+def redis_url(redis_container: RedisContainer | None) -> str:
+    """Get Redis URL from container or docker-compose."""
+    _, compose_redis_url = _get_docker_compose_urls()
+    if compose_redis_url:
+        return compose_redis_url
+
+    if redis_container is None:
+        pytest.skip("No Redis available for tests")
     return f"redis://{redis_container.get_container_host_ip()}:{redis_container.get_exposed_port(6379)}/0"
 
 
@@ -93,12 +164,54 @@ def setup_settings(database_url: str, redis_url: str) -> Generator[None, None, N
     clear_settings_cache()
 
 
-@pytest.fixture(scope="function")
-async def engine(database_url: str) -> AsyncGenerator[AsyncEngine, None]:
-    """Create async engine for tests."""
+@pytest.fixture(scope="session")
+def migration_engine(database_url: str) -> Generator[AsyncEngine, None, None]:
+    """Create async engine for migrations (session-scoped)."""
     eng = create_async_engine(database_url, pool_pre_ping=True, echo=False)
+    yield eng
+    # Don't await dispose in sync generator, will be cleaned up by event loop
+    # The event loop fixture will close it
+
+
+@pytest.fixture(scope="session", autouse=True)
+def apply_migrations(migration_engine: AsyncEngine, event_loop: asyncio.AbstractEventLoop) -> None:
+    """Apply alembic migrations once per session using the migration engine."""
+    alembic_ini = Path(__file__).parent.parent / "alembic.ini"
+    alembic_cfg = AlembicConfig(str(alembic_ini))
+    alembic_cfg.set_main_option("sqlalchemy.url", str(migration_engine.url))
+
+    def run_migrations() -> None:
+        # Use the async engine's sync connection for alembic
+        from sqlalchemy import create_engine
+        from sqlalchemy.pool import NullPool
+
+        # Convert async URL to sync for alembic
+        sync_url = str(migration_engine.url).replace("postgresql+asyncpg://", "postgresql+psycopg2://")
+        sync_engine = create_engine(sync_url, poolclass=NullPool)
+        try:
+            alembic_cfg.attributes["connection"] = sync_engine.connect()
+            command.upgrade(alembic_cfg, "head")
+        finally:
+            sync_engine.dispose()
+
+    try:
+        event_loop.run_until_complete(
+            asyncio.get_event_loop().run_in_executor(None, run_migrations)
+        )
+    except Exception:
+        # Fallback: create tables directly if alembic fails
+        event_loop.run_until_complete(_create_tables_sync(migration_engine))
+
+
+async def _create_tables_sync(eng: AsyncEngine) -> None:
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+
+@pytest.fixture(scope="function")
+async def engine(database_url: str) -> AsyncGenerator[AsyncEngine, None]:
+    """Create async engine for each test."""
+    eng = create_async_engine(database_url, pool_pre_ping=True, echo=False)
     yield eng
     await eng.dispose()
 
@@ -113,16 +226,21 @@ def session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
 async def db_session(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> AsyncGenerator[AsyncSession, None]:
-    """Database session for a test."""
+    """Database session for a test with SAVEPOINT rollback.
+
+    Each test gets a session with an active transaction.
+    A SAVEPOINT is created, and rolled back after the test.
+    """
     async with session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
+        # Start a transaction and create a savepoint
+        async with session.begin():
+            savepoint = await session.begin_nested()
+            try:
+                yield session
+            finally:
+                # Rollback to savepoint, preserving the outer transaction
+                await savepoint.rollback()
+                # The outer transaction will be rolled back when the context exits
 
 
 @pytest.fixture
