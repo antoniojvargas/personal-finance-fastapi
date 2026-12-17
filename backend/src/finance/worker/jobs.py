@@ -3,11 +3,13 @@
 import asyncio
 import csv
 import hashlib
+import json
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
 
 import chardet
+import redis.asyncio as redis
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -24,6 +26,26 @@ from finance.modules.transactions.models import Transaction
 logger = get_logger(__name__)
 
 ImportResult = dict[str, str | int | dict[str, str]]
+
+# Global Redis client for Pub/Sub
+_redis_client: redis.Redis | None = None
+
+
+async def get_redis_client() -> redis.Redis:
+    """Get or create Redis client for Pub/Sub."""
+    global _redis_client
+    if _redis_client is None:
+        settings = get_settings()
+        _redis_client = redis.from_url(settings.resolved_redis_url, decode_responses=True)  # type: ignore[no-untyped-call]
+    return _redis_client
+
+
+async def close_redis_client() -> None:
+    """Close Redis client."""
+    global _redis_client
+    if _redis_client:
+        await _redis_client.close()
+        _redis_client = None
 
 # Global engine for worker (created once)
 _engine = None
@@ -289,6 +311,7 @@ async def _init_job(session: AsyncSession, job_id: UUID) -> ImportJob | ImportRe
     job.duplicates = 0
     job.errors = {}
     await session.flush()
+    await _publish_progress(job)
 
     return job
 
@@ -301,6 +324,7 @@ async def _validate_file_and_account(
         job.status = ImportStatus.FAILED
         job.errors = {"file": "File path is None"}
         await session.flush()
+        await _publish_progress(job)
         return {"status": "failed", "error": "File path is None"}
 
     file_path = Path(job.file_path)
@@ -309,6 +333,7 @@ async def _validate_file_and_account(
         job.errors = {"file": "File not found"}
         await session.flush()
         logger.error("import_file_not_found", job_id=str(job.id), file_path=str(file_path))
+        await _publish_progress(job)
         return {"status": "failed", "error": "File not found"}
 
     account = await _get_account(session, job.account_id)
@@ -316,6 +341,7 @@ async def _validate_file_and_account(
         job.status = ImportStatus.FAILED
         job.errors = {"account": "Account not found"}
         await session.flush()
+        await _publish_progress(job)
         return {"status": "failed", "error": "Account not found"}
 
     return file_path, account.currency
@@ -525,6 +551,9 @@ async def _process_rows(
         # Flush after each batch
         await session.flush()
 
+        # Publish progress to Redis Pub/Sub
+        await _publish_progress(job)
+
         logger.info(
             "import_batch_completed",
             job_id=str(job.id),
@@ -535,6 +564,26 @@ async def _process_rows(
         )
 
     return errors
+
+
+async def _publish_progress(job: ImportJob) -> None:
+    """Publish import job progress to Redis Pub/Sub channel."""
+    try:
+        redis_client = await get_redis_client()
+        channel = f"import:{job.user_id}"
+        payload = {
+            "job_id": str(job.id),
+            "status": job.status,
+            "total": job.total,
+            "processed": job.processed,
+            "inserted": job.inserted,
+            "duplicates": job.duplicates,
+            "errors_count": len(job.errors),
+        }
+        await redis_client.publish(channel, json.dumps(payload))
+    except Exception as e:
+        # Don't fail the import if Pub/Sub fails
+        logger.warning("import_progress_publish_failed", job_id=str(job.id), error=str(e))
 
 
 async def _finalize_job(job: ImportJob, errors: dict[str, str]) -> ImportResult:
@@ -596,6 +645,7 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             job.status = ImportStatus.FAILED
             job.errors = {"encoding": csv_result["error"]}
             await session.flush()
+            await _publish_progress(job)
             return csv_result
 
         rows, _encoding, _delimiter = csv_result
@@ -611,6 +661,9 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
         # Finalize job
         result = await _finalize_job(job, errors)
         await session.flush()
+
+        # Publish final progress
+        await _publish_progress(job)
 
         return result
 
