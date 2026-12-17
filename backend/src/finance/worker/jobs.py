@@ -2,12 +2,14 @@
 
 import asyncio
 import csv
+import hashlib
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
 
 import chardet
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from finance.core.config import get_settings
@@ -149,6 +151,41 @@ def parse_date(date_str: str) -> str:
     raise ValueError(f"Invalid date format: {date_str}")
 
 
+def normalize_description(description: str) -> str:
+    """Normalize description for hash calculation.
+
+    Lowercases, strips whitespace, collapses multiple spaces.
+    """
+    import re
+
+    # Lowercase and strip
+    normalized = description.lower().strip()
+    # Collapse multiple whitespace characters
+    return re.sub(r"\s+", " ", normalized)
+
+
+def compute_import_hash(
+    booked_on: str, amount_minor: int, normalized_description: str, ordinal: int
+) -> str:
+    """Compute SHA-256 import hash for deduplication.
+
+    The hash is computed from:
+    - booked_on (YYYY-MM-DD)
+    - amount_minor (signed integer in minor units)
+    - normalized_description (lowercased, whitespace collapsed)
+    - ordinal (repetition count of this exact combination in the file)
+
+    The ordinal is necessary because two identical transactions
+    (e.g., two coffees at the same cafe for the same amount on the same day)
+    are distinct movements and should both be imported. Without the ordinal,
+    they would produce the same hash and the second would be incorrectly
+    treated as a duplicate.
+    """
+    # Use a delimiter that won't appear in normalized data
+    data = f"{booked_on}|{amount_minor}|{normalized_description}|{ordinal}"
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
 async def _read_file_async(file_path: Path) -> bytes:
     """Read file content asynchronously."""
     return await asyncio.to_thread(file_path.read_bytes)
@@ -207,52 +244,6 @@ def _resolve_category_id(
     return None
 
 
-async def _is_duplicate(
-    session: AsyncSession,
-    account_id: UUID,
-    booked_on: str,
-    amount_minor: int,
-    description: str,
-) -> bool:
-    """Check if transaction already exists."""
-    stmt = select(Transaction).where(
-        Transaction.account_id == account_id,
-        Transaction.booked_on == booked_on,
-        Transaction.amount_minor == amount_minor,
-        Transaction.description == description,
-    )
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none() is not None
-
-
-def _parse_row(
-    row: dict[str, str],
-    date_col: str,
-    desc_col: str,
-    amount_col: str,
-    currency: str,
-) -> tuple[str, str, int]:
-    """Parse a single CSV row into date, description, amount_minor."""
-    # Parse date
-    date_str = row.get(date_col, "").strip()
-    if not date_str:
-        raise ValueError(f"Missing date in column '{date_col}'")
-    booked_on = parse_date(date_str)
-
-    # Parse description
-    description = row.get(desc_col, "").strip()
-    if not description:
-        description = "Imported transaction"
-
-    # Parse amount
-    amount_str = row.get(amount_col, "").strip()
-    if not amount_str:
-        raise ValueError(f"Missing amount in column '{amount_col}'")
-    amount_minor = parse_amount(amount_str, currency)
-
-    return booked_on, description, amount_minor
-
-
 async def _init_job(session: AsyncSession, job_id: UUID) -> ImportJob | ImportResult:
     """Initialize job and validate it can be processed."""
     job = await _get_import_job(session, job_id)
@@ -306,6 +297,7 @@ async def _validate_file_and_account(
 
 type _CsvRows = list[dict[str, str]]
 type _ReadCsvResult = tuple[_CsvRows, str, str] | ImportResult
+type _OrdinalKey = tuple[str, int, str]  # (booked_on, amount_minor, norm_desc)
 
 
 async def _read_and_parse_csv(file_path: Path) -> _ReadCsvResult:
@@ -324,6 +316,103 @@ async def _read_and_parse_csv(file_path: Path) -> _ReadCsvResult:
     return rows, encoding, delimiter
 
 
+async def _process_batch(
+    session: AsyncSession,
+    job: ImportJob,
+    batch: list[dict[str, str]],
+    start_idx: int,
+    currency: str,
+    mapping: dict[str, str],
+    categories: dict[str, Category],
+    seen_keys: dict[_OrdinalKey, int],
+) -> tuple[int, int, dict[str, str]]:
+    """Process a batch of rows using bulk insert with ON CONFLICT DO NOTHING.
+
+    Returns: (inserted_count, duplicates_count, errors_dict)
+    """
+    date_col = mapping.get("date", "date")
+    desc_col = mapping.get("description", "description")
+    amount_col = mapping.get("amount", "amount")
+    category_col = mapping.get("category")
+
+    # Build list of transaction data for bulk insert
+    transactions_data = []
+    errors: dict[str, str] = {}
+
+    for batch_idx, row in enumerate(batch):
+        file_row_idx = start_idx + batch_idx + 1
+        job.processed = file_row_idx
+
+        try:
+            # Parse row
+            date_str = row.get(date_col, "").strip()
+            if not date_str:
+                raise ValueError(f"Missing date in column '{date_col}'")  # noqa: TRY301
+            booked_on = parse_date(date_str)
+
+            description = row.get(desc_col, "").strip()
+            if not description:
+                description = "Imported transaction"
+
+            amount_str = row.get(amount_col, "").strip()
+            if not amount_str:
+                raise ValueError(f"Missing amount in column '{amount_col}'")  # noqa: TRY301
+            amount_minor = parse_amount(amount_str, currency)
+
+            # Determine category
+            category_id = _resolve_category_id(row, category_col, categories, amount_minor)
+
+            # Normalize description for hash
+            norm_desc = normalize_description(description)
+
+            # Track ordinal for this (booked_on, amount_minor, norm_desc) combination
+            key = (booked_on, amount_minor, norm_desc)
+            ordinal = seen_keys.get(key, 0) + 1
+            seen_keys[key] = ordinal
+
+            # Compute import hash
+            import_hash = compute_import_hash(booked_on, amount_minor, norm_desc, ordinal)
+
+            transactions_data.append(
+                {
+                    "user_id": job.user_id,
+                    "account_id": job.account_id,
+                    "category_id": category_id,
+                    "booked_on": booked_on,
+                    "amount_minor": amount_minor,
+                    "description": description,
+                    "import_hash": import_hash,
+                }
+            )
+
+        except Exception as e:
+            error_key = f"row_{file_row_idx}"
+            errors[error_key] = str(e)
+            logger.warning("import_row_error", job_id=str(job.id), row=file_row_idx, error=str(e))
+
+    if not transactions_data:
+        return 0, 0, errors
+
+    # Bulk insert with ON CONFLICT DO NOTHING on (account_id, import_hash)
+    # The unique constraint uq_transactions_account_import_hash handles deduplication
+    # Use RETURNING id to get count of actually inserted rows
+    stmt = (
+        pg_insert(Transaction)
+        .values(transactions_data)
+        .on_conflict_do_nothing(
+            index_elements=["account_id", "import_hash"],
+        )
+        .returning(Transaction.id)
+    )
+    result = await session.execute(stmt)
+
+    # Count of returned rows = actually inserted
+    inserted = len(result.scalars().all())
+    duplicates = len(transactions_data) - inserted
+
+    return inserted, duplicates, errors
+
+
 async def _process_rows(
     session: AsyncSession,
     job: ImportJob,
@@ -332,60 +421,50 @@ async def _process_rows(
     mapping: dict[str, str],
     categories: dict[str, Category],
 ) -> dict[str, str]:
-    """Process all CSV rows and return errors dict."""
-    date_col = mapping.get("date", "date")
-    desc_col = mapping.get("description", "description")
-    amount_col = mapping.get("amount", "amount")
-    category_col = mapping.get("category")
-
+    """Process all CSV rows in batches of 500 using bulk insert."""
     job.total = len(rows)
     await session.flush()
 
     errors: dict[str, str] = {}
+    seen_keys: dict[_OrdinalKey, int] = {}
 
-    for idx, row in enumerate(rows):
-        job.processed = idx + 1
+    # Process in batches of 500
+    batch_size = 500
+    total_inserted = 0
+    total_duplicates = 0
 
-        try:
-            booked_on, description, amount_minor = _parse_row(
-                row, date_col, desc_col, amount_col, currency
-            )
+    for batch_start in range(0, len(rows), batch_size):
+        batch = rows[batch_start : batch_start + batch_size]
 
-            # Determine category
-            category_id = _resolve_category_id(
-                row, category_col, categories, amount_minor
-            )
+        inserted, duplicates, batch_errors = await _process_batch(
+            session,
+            job,
+            batch,
+            batch_start,
+            currency,
+            mapping,
+            categories,
+            seen_keys,
+        )
 
-            # Check for duplicate
-            if await _is_duplicate(
-                session, job.account_id, booked_on, amount_minor, description
-            ):
-                job.duplicates += 1
-                continue
+        total_inserted += inserted
+        total_duplicates += duplicates
+        errors.update(batch_errors)
 
-            # Create transaction
-            transaction = Transaction(
-                user_id=job.user_id,
-                account_id=job.account_id,
-                category_id=category_id,
-                booked_on=booked_on,
-                amount_minor=amount_minor,
-                description=description,
-            )
-            session.add(transaction)
-            job.inserted += 1
+        job.inserted = total_inserted
+        job.duplicates = total_duplicates
 
-        except Exception as e:
-            error_key = f"row_{idx + 1}"
-            errors[error_key] = str(e)
-            logger.warning("import_row_error", job_id=str(job.id), row=idx + 1, error=str(e))
+        # Flush after each batch
+        await session.flush()
 
-        # Flush every 100 rows
-        if (idx + 1) % 100 == 0:
-            await session.flush()
-
-    # Final flush
-    await session.flush()
+        logger.info(
+            "import_batch_completed",
+            job_id=str(job.id),
+            batch_start=batch_start,
+            batch_size=len(batch),
+            inserted=inserted,
+            duplicates=duplicates,
+        )
 
     return errors
 
@@ -415,9 +494,6 @@ async def _finalize_job(job: ImportJob, errors: dict[str, str]) -> ImportResult:
         "duplicates": job.duplicates,
         "errors": errors,
     }
-
-
-
 
 
 async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
@@ -459,7 +535,7 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
         # Pre-load categories for this user
         categories = await _get_user_categories(session, job.user_id)
 
-        # Process rows
+        # Process rows in batches
         errors = await _process_rows(
             session, job, rows, currency, job.mapping, categories
         )
