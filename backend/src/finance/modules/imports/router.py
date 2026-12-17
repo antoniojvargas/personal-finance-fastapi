@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finance.core.config import get_settings
 from finance.core.errors import ValidationError
 from finance.core.logging import get_logger
+from finance.core.openapi import generate_unique_operation_id
 from finance.db.engine import get_session
 from finance.modules.auth.models import User
 from finance.modules.auth.router import get_current_user
@@ -26,7 +27,11 @@ from finance.worker.settings import get_redis_settings
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api/imports", tags=["imports"])
+router = APIRouter(
+    prefix="/api/imports",
+    tags=["imports"],
+    generate_unique_id_function=generate_unique_operation_id,
+)
 
 
 def get_import_service(session: AsyncSession = Depends(get_session)) -> ImportService:

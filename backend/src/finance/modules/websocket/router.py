@@ -15,13 +15,18 @@ from starlette.websockets import WebSocketDisconnect
 
 from finance.core.config import get_settings
 from finance.core.logging import get_logger
+from finance.core.openapi import generate_unique_operation_id
 from finance.core.sessions import SessionManager, get_session_manager
 from finance.db.engine import get_session
 from finance.modules.auth.models import User
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api", tags=["websocket"])
+router = APIRouter(
+    prefix="/api",
+    tags=["websocket"],
+    generate_unique_id_function=generate_unique_operation_id,
+)
 
 # Global Redis client for Pub/Sub
 _redis_client: redis.Redis | None = None
