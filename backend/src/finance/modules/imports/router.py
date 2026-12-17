@@ -16,7 +16,11 @@ from finance.core.logging import get_logger
 from finance.db.engine import get_session
 from finance.modules.auth.models import User
 from finance.modules.auth.router import get_current_user
-from finance.modules.imports.schemas import ImportCreateResponse, ImportStatusResponse
+from finance.modules.imports.schemas import (
+    ImportCreateResponse,
+    ImportPreviewResponse,
+    ImportStatusResponse,
+)
 from finance.modules.imports.service import ImportService
 from finance.worker.settings import get_redis_settings
 
@@ -69,6 +73,130 @@ def detect_encoding_and_delimiter(content: bytes) -> tuple[str, str]:
 def _ensure_upload_dir(upload_dir: Path) -> None:
     """Ensure upload directory exists (sync helper for threadpool)."""
     upload_dir.mkdir(parents=True, exist_ok=True)
+
+
+def _find_column(
+    header_lower: dict[str, str], keywords: list[str], exclude: list[str] | None = None
+) -> str | None:
+    """Find first column matching any keyword, optionally excluding some."""
+    for kw in keywords:
+        for hl, original in header_lower.items():
+            if kw in hl:
+                if exclude and any(ex in hl for ex in exclude):
+                    continue
+                return original
+    return None
+
+
+def _find_column_pair(
+    header_lower: dict[str, str], debit_keywords: list[str], credit_keywords: list[str]
+) -> tuple[str | None, str | None]:
+    """Find debit and credit column pair."""
+    debit_col = _find_column(header_lower, debit_keywords)
+    credit_col = _find_column(header_lower, credit_keywords)
+    return debit_col, credit_col
+
+
+def _suggest_mapping(headers: list[str]) -> dict[str, str]:
+    """Suggest column mapping based on header names."""
+    header_lower = {h.lower().strip(): h for h in headers}
+    mapping = {}
+
+    # Date column detection
+    date_keywords = ["date", "fecha", "booking", "booked", "transaction date", "value date"]
+    date_col = _find_column(header_lower, date_keywords)
+    if date_col:
+        mapping["date"] = date_col
+
+    # Description column detection
+    desc_keywords = ["description", "descripcion", "concept", "details", "memo", "reference", "ref"]
+    desc_col = _find_column(header_lower, desc_keywords)
+    if desc_col:
+        mapping["description"] = desc_col
+
+    # Amount column detection (single amount column)
+    amount_keywords = ["amount", "importe", "value", "total", "monto"]
+    amount_col = _find_column(header_lower, amount_keywords, exclude=["debit", "credit"])
+    if amount_col:
+        mapping["amount"] = amount_col
+    else:
+        # Debit/Credit columns detection (alternative to single amount)
+        debit_keywords = ["debit", "debe", "charge", "cargo", "withdrawal", "outflow"]
+        credit_keywords = ["credit", "haber", "deposit", "abono", "inflow"]
+        debit_col, credit_col = _find_column_pair(header_lower, debit_keywords, credit_keywords)
+        if debit_col and credit_col:
+            mapping["debit"] = debit_col
+            mapping["credit"] = credit_col
+
+    # Category column detection
+    cat_keywords = ["category", "categoria", "type", "tipo", "classification"]
+    cat_col = _find_column(header_lower, cat_keywords)
+    if cat_col:
+        mapping["category"] = cat_col
+
+    return mapping
+
+
+async def _parse_csv_preview(content: bytes) -> tuple[list[str], list[list[str]], str, str]:
+    """Parse CSV and return headers, first 20 rows, encoding, delimiter."""
+    encoding, delimiter = detect_encoding_and_delimiter(content)
+
+    try:
+        text_content = content.decode(encoding, errors="replace")
+    except Exception:
+        text_content = content.decode("utf-8", errors="replace")
+        encoding = "utf-8"
+
+    import csv
+    import io
+
+    reader = csv.reader(io.StringIO(text_content), delimiter=delimiter)
+    rows = list(reader)
+
+    if not rows:
+        raise ValidationError("CSV file is empty")
+
+    headers = rows[0]
+    data_rows = rows[1:21]  # First 20 data rows
+
+    return headers, data_rows, encoding, delimiter
+
+
+@router.post("/preview", response_model=ImportPreviewResponse, status_code=status.HTTP_200_OK)
+async def preview_import(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+) -> ImportPreviewResponse:
+    settings = get_settings()
+
+    # Validate file size
+    content = await file.read()
+    if len(content) > settings.import_max_file_size_mb * 1024 * 1024:
+        raise ValidationError(
+            f"File size exceeds {settings.import_max_file_size_mb} MiB limit"
+        )
+
+    if not content:
+        raise ValidationError("Empty file")
+
+    headers, rows, encoding, delimiter = await _parse_csv_preview(content)
+    suggested_mapping = _suggest_mapping(headers)
+
+    logger.info(
+        "import_preview_generated",
+        user_id=str(user.id),
+        headers=headers,
+        row_count=len(rows),
+        encoding=encoding,
+        delimiter=delimiter,
+        suggested_mapping=suggested_mapping,
+    )
+
+    return ImportPreviewResponse(
+        headers=headers,
+        rows=rows,
+        suggested_mapping=suggested_mapping,
+    )
 
 
 @router.post("", response_model=ImportCreateResponse, status_code=status.HTTP_202_ACCEPTED)
