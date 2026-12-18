@@ -20,7 +20,19 @@ export default defineConfig([
       'jsx-a11y': jsxA11y,
     },
     languageOptions: {
-      globals: globals.browser,
+      globals: {
+        ...globals.browser,
+        ...globals.es2023,
+        HeadersInit: 'readonly',
+        BodyInit: 'readonly',
+        RequestMode: 'readonly',
+        RequestCredentials: 'readonly',
+        RequestCache: 'readonly',
+        RequestRedirect: 'readonly',
+        ReferrerPolicy: 'readonly',
+        RequestPriority: 'readonly',
+        AbortSignal: 'readonly',
+      },
       parser: tseslint.parser,
       parserOptions: {
         ecmaFeatures: {

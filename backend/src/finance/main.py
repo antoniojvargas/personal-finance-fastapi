@@ -19,8 +19,7 @@ from finance.core.middleware import (
     add_security_headers_middleware,
 )
 
-# Import used in _custom_openapi for type checking / schema reference
-from finance.core.schemas import ErrorResponse  # noqa: F401
+
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -97,8 +96,41 @@ def _custom_openapi(app: FastAPI) -> dict[str, Any]:
     # Add global security requirement (can be overridden per route)
     openapi_schema["security"] = [{"cookieAuth": []}]
 
-    # Add ErrorResponse to components for reference
-    # The schema is already generated from the models, but ensure it's properly referenced
+    # Ensure ErrorResponse schema is in components
+    # Since ErrorResponse is not used as a response_model anywhere, we must add it manually
+    openapi_schema.setdefault("components", {}).setdefault("schemas", {})
+    openapi_schema["components"]["schemas"].setdefault(
+        "ErrorResponse",
+        {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "object",
+                    "properties": {
+                        "code": {"type": "string"},
+                        "message": {"type": "string"},
+                        "details": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "field": {"type": "string", "nullable": True},
+                                    "issue": {"type": "string"},
+                                },
+                                "required": ["issue"],
+                                "additionalProperties": False,
+                            },
+                        },
+                    },
+                    "required": ["code", "message", "details"],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["error"],
+            "additionalProperties": False,
+        },
+    )
+
     openapi_schema.setdefault("components", {}).setdefault("schemas", {})
 
     # Inject standard error responses for all operations
