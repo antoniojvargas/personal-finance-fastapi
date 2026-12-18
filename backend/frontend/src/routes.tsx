@@ -1,5 +1,8 @@
-import { createBrowserRouter, lazy, redirect } from 'react-router';
+import { lazy } from 'react';
+import { createBrowserRouter, redirect } from 'react-router';
+import { isApiError } from './api/client';
 import { queryClient } from './api/queryClient';
+import { meQueryOptions } from './hooks/useMe';
 
 /**
  * Root layout - provides providers and outlet for nested routes.
@@ -54,43 +57,30 @@ export const ImportsPage = lazy(() => import('./pages/ImportsPage'));
 export const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 
 /**
- * Loader to check authentication status.
- * Returns user data if authenticated, null otherwise.
- */
-async function checkAuth() {
-  try {
-    const response = await fetch('/api/auth/me', {
-      credentials: 'include',
-    });
-    if (response.ok) {
-      return response.json();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Protected route loader - redirects to /login if not authenticated.
+ * Protected route loader - redirects to /login on 401 (unauthenticated).
+ * Other failures propagate instead of silently treating the user as logged out.
  */
 async function requireAuth() {
-  const user = await checkAuth();
-  if (!user) {
-    throw redirect('/login');
+  try {
+    return await queryClient.ensureQueryData(meQueryOptions);
+  } catch (error) {
+    if (isApiError(error) && error.status === 401) {
+      throw redirect('/login');
+    }
+    throw error;
   }
-  return user;
 }
 
 /**
  * Public route loader - redirects to / if already authenticated.
  */
 async function redirectIfAuthenticated() {
-  const user = await checkAuth();
-  if (user) {
-    throw redirect('/');
+  try {
+    await queryClient.ensureQueryData(meQueryOptions);
+  } catch {
+    return null;
   }
-  return null;
+  throw redirect('/');
 }
 
 /**
