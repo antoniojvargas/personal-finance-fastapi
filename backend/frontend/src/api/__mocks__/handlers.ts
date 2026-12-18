@@ -217,27 +217,29 @@ export const handlers = [
   // Categories: list
   http.get('/api/categories', async () => {
     await delay(50);
-    return HttpResponse.json({
-      categories: [
-        {
-          id: '1',
-          name: 'Food',
-          kind: 'expense',
-          parent_id: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        {
-          id: '2',
-          name: 'Salary',
-          kind: 'income',
-          parent_id: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-      ],
-      next_cursor: null,
-    });
+    const now = new Date().toISOString();
+    return HttpResponse.json([
+      {
+        id: '1',
+        user_id: 'user-1',
+        name: 'Food',
+        kind: 'expense',
+        parent_id: null,
+        children: [],
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: '2',
+        user_id: 'user-1',
+        name: 'Salary',
+        kind: 'income',
+        parent_id: null,
+        children: [],
+        created_at: now,
+        updated_at: now,
+      },
+    ]);
   }),
 
   // Transactions: list

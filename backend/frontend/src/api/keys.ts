@@ -60,6 +60,15 @@ export const queryKeys = {
       page?: number;
       limit?: number;
     }) => key('transactions', 'list', filters ?? {}),
+    /** Cursor-based infinite list with API filter params */
+    infinite: (filters?: {
+      account_id?: string;
+      category_id?: string;
+      from_date?: string;
+      to_date?: string;
+      q?: string;
+      uncategorized?: boolean;
+    }) => key('transactions', 'infinite', filters ?? {}),
     /** Single transaction by ID */
     detail: (id: string) => key('transactions', 'detail', id),
     /** Transaction statistics/summary */
