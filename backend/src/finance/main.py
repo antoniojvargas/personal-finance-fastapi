@@ -1,8 +1,13 @@
+"""FastAPI application factory."""
+
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
+from fastapi.routing import APIRoute
 
 from finance.core.config import get_settings
 from finance.core.errors import register_error_handlers
@@ -13,6 +18,9 @@ from finance.core.middleware import (
     add_request_id_middleware,
     add_security_headers_middleware,
 )
+
+# Import used in _custom_openapi for type checking / schema reference
+from finance.core.schemas import ErrorResponse  # noqa: F401
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -23,6 +31,32 @@ from finance.modules.reports.router import router as reports_router
 from finance.modules.transactions.router import router as transactions_router
 from finance.modules.transfers.router import router as transfers_router
 from finance.modules.websocket.router import router as websocket_router
+
+
+def _generate_unique_id(route: APIRoute) -> str:
+    """Generate stable operation IDs from route path and method.
+
+    Format: {tag}_{path_without_slashes}_{method_lower}
+    e.g., "auth_post_api_auth_magic_link_post"
+    """
+
+    if not isinstance(route, APIRoute):
+        return getattr(route, "name", "unknown")
+
+    # Get tag from route (first tag if multiple)
+    tag = route.tags[0] if route.tags else "default"
+
+    # Normalize path: remove leading/trailing slashes, replace remaining with underscores
+    path = route.path.strip("/").replace("/", "_").replace("{", "").replace("}", "")
+
+    # Handle empty path (root)
+    if not path:
+        path = "root"
+
+    # route.methods is a set, get first element
+    method = next(iter(route.methods)).lower() if route.methods else "get"
+
+    return f"{tag}_{path}_{method}"
 
 
 @asynccontextmanager
@@ -38,6 +72,100 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("application_shutdown")
 
 
+def _custom_openapi(app: FastAPI) -> dict[str, Any]:
+    """Generate custom OpenAPI schema with security scheme and error responses."""
+    if app.openapi_schema:
+        return app.openapi_schema
+
+    openapi_schema = get_openapi(
+        title="Personal Finance API",
+        version="0.1.0",
+        description="API for personal finance management",
+        routes=app.routes,
+    )
+
+    # Add cookie security scheme
+    openapi_schema.setdefault("components", {}).setdefault("securitySchemes", {})[
+        "cookieAuth"
+    ] = {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "session",
+        "description": "Session cookie for authentication",
+    }
+
+    # Add global security requirement (can be overridden per route)
+    openapi_schema["security"] = [{"cookieAuth": []}]
+
+    # Add ErrorResponse to components for reference
+    # The schema is already generated from the models, but ensure it's properly referenced
+    openapi_schema.setdefault("components", {}).setdefault("schemas", {})
+
+    # Inject standard error responses for all operations
+    standard_errors = {
+        "401": {
+            "description": "Unauthorized",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                }
+            },
+        },
+        "403": {
+            "description": "Forbidden",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                }
+            },
+        },
+        "404": {
+            "description": "Not found",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                }
+            },
+        },
+        "422": {
+            "description": "Validation error",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                }
+            },
+        },
+        "429": {
+            "description": "Rate limited",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                }
+            },
+        },
+        "500": {
+            "description": "Internal server error",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                }
+            },
+        },
+    }
+
+    # Apply to all paths/operations
+    for path_item in openapi_schema.get("paths", {}).values():
+        for operation in path_item.values():
+            if isinstance(operation, dict):
+                # Merge standard errors with any existing responses
+                existing = operation.get("responses", {})
+                merged = {**standard_errors, **existing}
+                operation["responses"] = merged
+
+    app.openapi_schema = openapi_schema
+    return app.openapi_schema
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
 
@@ -49,6 +177,7 @@ def create_app() -> FastAPI:
         docs_url="/api/docs" if not settings.is_production else None,
         redoc_url="/api/redoc" if not settings.is_production else None,
         openapi_url="/api/openapi.json" if not settings.is_production else None,
+        generate_unique_id_function=_generate_unique_id,
     )
 
     # Request ID middleware (must be first to capture all requests)
@@ -94,6 +223,12 @@ def create_app() -> FastAPI:
     app.include_router(imports_router)
     app.include_router(reports_router)
     app.include_router(websocket_router)
+
+    # Override openapi method to inject custom schema
+    def custom_openapi() -> dict[str, Any]:
+        return _custom_openapi(app)
+
+    app.openapi = custom_openapi  # type: ignore[method-assign]
 
     return app
 

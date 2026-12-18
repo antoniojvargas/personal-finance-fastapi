@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.logging import get_logger
+from finance.core.openapi import generate_unique_operation_id
 from finance.db.engine import get_session
 from finance.modules.auth.router import get_current_user
 from finance.modules.reports.schemas import (
@@ -18,7 +19,11 @@ from finance.modules.reports.service import ReportsService
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api/reports", tags=["reports"])
+router = APIRouter(
+    prefix="/api/reports",
+    tags=["reports"],
+    generate_unique_id_function=generate_unique_operation_id,
+)
 
 
 def get_reports_service(session: AsyncSession = Depends(get_session)) -> ReportsService:

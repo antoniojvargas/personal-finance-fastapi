@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finance.core.event_publisher import get_event_publisher
 from finance.core.events import EventPublisher, NoOpEventPublisher
 from finance.core.logging import get_logger
+from finance.core.openapi import generate_unique_operation_id
 from finance.db.engine import get_session
 from finance.modules.auth.models import User
 from finance.modules.auth.router import get_current_user
@@ -21,7 +22,11 @@ from finance.modules.transactions.service import TransactionService
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api/transactions", tags=["transactions"])
+router = APIRouter(
+    prefix="/api/transactions",
+    tags=["transactions"],
+    generate_unique_id_function=generate_unique_operation_id,
+)
 
 
 class TransferCreate(BaseModel):

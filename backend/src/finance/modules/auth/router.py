@@ -8,6 +8,7 @@ from finance.core.cookies import clear_session_cookie, set_session_cookie
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
 from finance.core.mail import Mailer, create_mailer
+from finance.core.openapi import generate_unique_operation_id
 from finance.core.ratelimit import rate_limit_magic_link
 from finance.core.sessions import SessionManager, get_session_manager
 from finance.db.engine import get_session
@@ -26,7 +27,11 @@ from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(
+    prefix="/api/auth",
+    tags=["auth"],
+    generate_unique_id_function=generate_unique_operation_id,
+)
 
 
 def get_settings_cached() -> Any:
