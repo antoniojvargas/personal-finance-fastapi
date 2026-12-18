@@ -1,0 +1,301 @@
+import { http, HttpResponse, delay } from 'msw';
+import type { paths } from '../types';
+
+/**
+ * MSW handlers for mocking the API in tests.
+ * These mirror the backend's OpenAPI schema (paths).
+ */
+
+const mockUsers = new Map<string, { id: string; email: string; display_name: string; base_currency: string; timezone: string }>();
+
+export const handlers = [
+  // Test handler to verify matching
+  http.get('/api/test', async () => {
+    return HttpResponse.json({ matched: true });
+  }),
+
+  // Auth: magic link
+  http.post('/api/auth/magic-link', async ({ request }) => {
+    await delay(100);
+    const body = await request.json() as { email: string };
+    const email = body.email.toLowerCase();
+
+    if (!mockUsers.has(email)) {
+      mockUsers.set(email, {
+        id: crypto.randomUUID(),
+        email,
+        display_name: email.split('@')[0],
+        base_currency: 'EUR',
+        timezone: 'Europe/Madrid',
+      });
+    }
+
+    return HttpResponse.json({}, { status: 202 });
+  }),
+
+  // Auth: verify magic link
+  http.post('/api/auth/verify', async ({ request }) => {
+    await delay(100);
+    const body = await request.json() as { token: string };
+
+    // In real app, token would be validated. For tests, accept any token.
+    const user = Array.from(mockUsers.values())[0];
+    if (!user) {
+      return HttpResponse.json(
+        { error: { code: 'UNAUTHORIZED', message: 'Invalid or expired magic link', details: [] } },
+        { status: 401 }
+      );
+    }
+
+    // Set session cookie
+    const headers = new Headers();
+    headers.append('Set-Cookie', `session=test-session-${user.id}; HttpOnly; Path=/; SameSite=Lax`);
+
+    return HttpResponse.json({}, { status: 200, headers });
+  }),
+
+  // Auth: me
+  http.get('/api/auth/me', async ({ request }) => {
+    await delay(50);
+    const cookie = request.headers.get('cookie');
+    const sessionMatch = cookie?.match(/session=test-session-([^;]+)/);
+    const userId = sessionMatch?.[1];
+
+    if (!userId) {
+      return HttpResponse.json(
+        { error: { code: 'UNAUTHORIZED', message: 'Not authenticated', details: [] } },
+        { status: 401 }
+      );
+    }
+
+    const user = Array.from(mockUsers.values()).find(u => u.id === userId);
+    if (!user) {
+      return HttpResponse.json(
+        { error: { code: 'UNAUTHORIZED', message: 'User not found', details: [] } },
+        { status: 401 }
+      );
+    }
+
+    return HttpResponse.json({
+      id: user.id,
+      email: user.email,
+      display_name: user.display_name,
+      base_currency: user.base_currency,
+      timezone: user.timezone,
+      created_at: new Date().toISOString(),
+    });
+  }),
+
+  // Auth: logout
+  http.post('/api/auth/logout', async ({ request }) => {
+    await delay(50);
+    const headers = new Headers();
+    headers.append('Set-Cookie', 'session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+    return HttpResponse.json({}, { status: 200, headers });
+  }),
+
+  // Auth: logout all
+  http.post('/api/auth/logout-all', async ({ request }) => {
+    await delay(50);
+    const headers = new Headers();
+    headers.append('Set-Cookie', 'session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+    return HttpResponse.json({}, { status: 200, headers });
+  }),
+
+  // Accounts: list
+  http.get('/api/accounts', async ({ request }) => {
+    await delay(50);
+    return HttpResponse.json({
+      accounts: [
+        { id: '1', name: 'Checking', type: 'checking', currency: 'EUR', opening_balance_minor: 100000, archived_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+      ],
+      next_cursor: null,
+    });
+  }),
+
+  // Accounts: create
+  http.post('/api/accounts', async ({ request }) => {
+    await delay(100);
+    const body = await request.json() as { name: string; type: string; currency: string; opening_balance_minor: number };
+    return HttpResponse.json({
+      id: crypto.randomUUID(),
+      ...body,
+      archived_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }, { status: 201 });
+  }),
+
+  // Accounts: get
+  http.get('/api/accounts/:account_id', async ({ params }) => {
+    await delay(50);
+    return HttpResponse.json({
+      id: params.account_id,
+      name: 'Checking',
+      type: 'checking',
+      currency: 'EUR',
+      opening_balance_minor: 100000,
+      archived_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+  }),
+
+  // Accounts: update
+  http.patch('/api/accounts/:account_id', async ({ params, request }) => {
+    await delay(100);
+    const body = await request.json();
+    return HttpResponse.json({
+      id: params.account_id,
+      ...body,
+      updated_at: new Date().toISOString(),
+    });
+  }),
+
+  // Accounts: delete
+  http.delete('/api/accounts/:account_id', async () => {
+    await delay(100);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // Accounts: archive
+  http.patch('/api/accounts/:account_id/archive', async ({ params }) => {
+    await delay(100);
+    return HttpResponse.json({
+      id: params.account_id,
+      name: 'Checking',
+      type: 'checking',
+      currency: 'EUR',
+      opening_balance_minor: 100000,
+      archived_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+  }),
+
+  // Categories: list
+  http.get('/api/categories', async () => {
+    await delay(50);
+    return HttpResponse.json({
+      categories: [
+        { id: '1', name: 'Food', kind: 'expense', parent_id: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        { id: '2', name: 'Salary', kind: 'income', parent_id: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+      ],
+      next_cursor: null,
+    });
+  }),
+
+  // Transactions: list
+  http.get('/api/transactions', async ({ request }) => {
+    await delay(50);
+    const url = new URL(request.url);
+    const limit = Number(url.searchParams.get('limit')) || 50;
+
+    return HttpResponse.json({
+      transactions: Array.from({ length: Math.min(limit, 3) }, (_, i) => ({
+        id: crypto.randomUUID(),
+        user_id: 'user-1',
+        account_id: '1',
+        booked_on: new Date().toISOString().split('T')[0],
+        amount_minor: (i % 2 === 0 ? 1 : -1) * (1000 + i * 100),
+        description: `Transaction ${i + 1}`,
+        category_id: i % 2 === 0 ? '2' : '1',
+        transfer_id: null,
+        import_hash: null,
+        notes: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })),
+      next_cursor: limit > 3 ? 'next-cursor' : null,
+    });
+  }),
+
+  // Transactions: create
+  http.post('/api/transactions', async ({ request }) => {
+    await delay(100);
+    const body = await request.json();
+    return HttpResponse.json({
+      id: crypto.randomUUID(),
+      user_id: 'user-1',
+      ...body,
+      transfer_id: null,
+      import_hash: null,
+      notes: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }, { status: 201 });
+  }),
+
+  // Transactions: get
+  http.get('/api/transactions/:txn_id', async ({ params }) => {
+    await delay(50);
+    return HttpResponse.json({
+      id: params.txn_id,
+      user_id: 'user-1',
+      account_id: '1',
+      booked_on: new Date().toISOString().split('T')[0],
+      amount_minor: 1000,
+      description: 'Test transaction',
+      category_id: '1',
+      transfer_id: null,
+      import_hash: null,
+      notes: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+  }),
+
+  // Transfers: list
+  http.get('/api/transfers', async () => {
+    await delay(50);
+    return HttpResponse.json({
+      transfers: [
+        {
+          transfer_id: crypto.randomUUID(),
+          booked_on: new Date().toISOString().split('T')[0],
+          description: 'Transfer to savings',
+          category_id: null,
+          notes: null,
+          from_transaction: { id: '1', account_id: '1', account_name: 'Checking', account_currency: 'EUR', amount_minor: -50000, booked_on: new Date().toISOString().split('T')[0] },
+          to_transaction: { id: '2', account_id: '2', account_name: 'Savings', account_currency: 'EUR', amount_minor: 50000, booked_on: new Date().toISOString().split('T')[0] },
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      ],
+      next_cursor: null,
+    });
+  }),
+
+  // Imports: create
+  http.post('/api/imports', async () => {
+    await delay(100);
+    return HttpResponse.json({ import_id: crypto.randomUUID() }, { status: 202 });
+  }),
+
+  // Imports: preview
+  http.post('/api/imports/preview', async () => {
+    await delay(100);
+    return HttpResponse.json({
+      headers: ['Fecha', 'Concepto', 'Importe'],
+      rows: [['2024-01-15', 'Salario', '1500.00'], ['2024-01-16', 'Supermercado', '-50.25']],
+      suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+    });
+  }),
+
+  // Health check
+  http.get('/api/health', async () => {
+    return HttpResponse.json({ status: 'healthy', checks: { database: 'ok', redis: 'ok' } });
+  }),
+
+  // Fallback handler for unmatched requests - return 404 instead of falling through to network
+  http.all('*', async () => {
+    return HttpResponse.json({ error: 'No handler for this request' }, { status: 404 });
+  }),
+];
+
+/**
+ * Reset mock data between tests.
+ */
+export function resetMocks() {
+  mockUsers.clear();
+}
