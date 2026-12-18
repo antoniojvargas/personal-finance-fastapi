@@ -1,14 +1,37 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FormEvent, UIEvent } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Controller, useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryKey,
+} from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { api, getErrorMessage, isApiError } from '../api/client';
 import { queryKeys } from '../api/keys';
 import type { components } from '../api/types';
-import { Amount, Button, EmptyState, Skeleton } from '../components/ui';
+import {
+  Amount,
+  Button,
+  CategorySelect,
+  Dialog,
+  EmptyState,
+  MoneyInput,
+  Skeleton,
+  Toast,
+  type ToastVariant,
+} from '../components/ui';
+import { cn } from '../lib/cn';
 
 type Transaction = components['schemas']['TransactionOut'];
+type TransactionCreate = components['schemas']['TransactionCreate'];
+type TransactionUpdate = components['schemas']['TransactionUpdate'];
 type TransactionListResponse = components['schemas']['TransactionListResponse'];
 type Account = components['schemas']['AccountOut'];
 type AccountListResponse = components['schemas']['AccountListResponse'];
@@ -28,10 +51,95 @@ interface CategoryOption {
   label: string;
 }
 
+type ToastState = {
+  variant: ToastVariant;
+  title: string;
+  message: string;
+};
+
+const transactionFormSchema = z
+  .object({
+    account_id: z.string().min(1, 'Selecciona una cuenta'),
+    booked_on: z.string().min(1, 'La fecha es obligatoria'),
+    amount_minor: z.number().int('El importe debe ser un número válido').nullable(),
+    description: z
+      .string()
+      .trim()
+      .min(1, 'La descripción es obligatoria')
+      .max(500, 'La descripción no puede superar los 500 caracteres'),
+    category_id: z.string().nullable(),
+    notes: z.string().max(2000, 'Las notas no pueden superar los 2000 caracteres').nullable(),
+  })
+  .refine(values => values.amount_minor !== null, {
+    message: 'El importe es obligatorio',
+    path: ['amount_minor'],
+  });
+
+type TransactionFormValues = z.infer<typeof transactionFormSchema>;
+
+type TransactionFormPayload =
+  { id: null; values: TransactionCreate } | { id: string; values: TransactionUpdate };
+
+interface CategoryMutationVariables {
+  id: string;
+  category_id: string | null;
+}
+
+interface CategoryMutationContext {
+  previous?: InfiniteData<TransactionListResponse>;
+  queryKey: QueryKey;
+}
+
 const PAGE_SIZE = 25;
 const ROW_HEIGHT = 76;
 const MAX_LIST_HEIGHT = 600;
 const LOAD_MORE_THRESHOLD = 240;
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getTransactionFormDefaults(
+  transaction: Transaction | null,
+  accounts: Account[]
+): TransactionFormValues {
+  return {
+    account_id: transaction?.account_id ?? accounts[0]?.id ?? '',
+    booked_on: transaction?.booked_on ?? todayIsoDate(),
+    amount_minor: transaction?.amount_minor ?? null,
+    description: transaction?.description ?? '',
+    category_id: transaction?.category_id ?? null,
+    notes: transaction?.notes ?? '',
+  };
+}
+
+function getFieldClassName(hasError: boolean): string {
+  return cn(
+    'w-full rounded-lg border bg-paper px-4 py-2.5 text-ink placeholder-ink-muted transition-colors focus:outline-none focus:ring-2 dark:bg-paper-dark dark:text-ink-dark dark:placeholder-ink-muted-dark',
+    hasError
+      ? 'border-coral focus:ring-coral dark:border-coral-dark-mode'
+      : 'border-border focus:border-transparent focus:ring-sky dark:border-border-dark'
+  );
+}
+
+function replaceTransactionInPages(
+  data: InfiniteData<TransactionListResponse> | undefined,
+  transactionId: string,
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  update: (transaction: Transaction) => Transaction
+): InfiniteData<TransactionListResponse> | undefined {
+  if (!data) return data;
+
+  return {
+    ...data,
+    pages: data.pages.map(page => ({
+      ...page,
+      transactions: page.transactions.map(transaction =>
+        transaction.id === transactionId ? update(transaction) : transaction
+      ),
+    })),
+  };
+}
 
 function readFilters(searchParams: URLSearchParams): TransactionFilters {
   const filters: TransactionFilters = {};
@@ -98,14 +206,28 @@ interface TransactionRowProps {
   transaction: Transaction;
   accountName: string;
   categoryName: string;
+  categoryOptions: CategoryOption[];
   currency: string;
+  isCategorySaving: boolean;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  onCategoryChange: (categoryId: string | null) => void;
+  onEdit: () => void;
 }
 
-function TransactionRow({ transaction, accountName, categoryName, currency }: TransactionRowProps) {
+function TransactionRow({
+  transaction,
+  accountName,
+  categoryName,
+  categoryOptions,
+  currency,
+  isCategorySaving,
+  onCategoryChange,
+  onEdit,
+}: TransactionRowProps) {
   const isTransfer = transaction.transfer_id !== null;
 
   return (
-    <div className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 text-sm transition-colors hover:bg-paper-muted/50 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem] dark:border-border-dark dark:hover:bg-paper-muted-dark/30">
+    <div className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border px-4 text-sm transition-colors hover:bg-paper-muted/50 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:hover:bg-paper-muted-dark/30">
       <time
         dateTime={transaction.booked_on}
         className="whitespace-nowrap text-sm text-ink-muted dark:text-ink-muted-dark"
@@ -133,9 +255,20 @@ function TransactionRow({ transaction, accountName, categoryName, currency }: Tr
       </div>
 
       <div className="hidden min-w-0 md:block">
-        <span className="inline-flex max-w-full items-center rounded-full bg-paper-muted px-2 py-0.5 text-xs text-ink-muted dark:bg-paper-muted-dark dark:text-ink-muted-dark">
-          <span className="truncate">{categoryName}</span>
-        </span>
+        <select
+          aria-label={`Categoría de ${transaction.description}`}
+          value={transaction.category_id ?? ''}
+          onChange={event => onCategoryChange(event.target.value || null)}
+          disabled={isCategorySaving}
+          className="w-full max-w-[9.5rem] cursor-pointer truncate rounded-full border border-transparent bg-paper-muted px-2 py-0.5 text-xs text-ink-muted transition-colors hover:border-border focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky disabled:cursor-wait disabled:opacity-60 dark:bg-paper-muted-dark dark:text-ink-muted-dark dark:hover:border-border-dark"
+        >
+          <option value="">Sin categorizar</option>
+          {categoryOptions.map(option => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="hidden min-w-0 md:block">
@@ -149,7 +282,296 @@ function TransactionRow({ transaction, accountName, categoryName, currency }: Tr
           className="whitespace-nowrap text-sm"
         />
       </div>
+
+      <div className="justify-self-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="px-2"
+          aria-label={`Editar ${transaction.description}`}
+          onClick={onEdit}
+        >
+          <svg
+            className="h-4 w-4"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+            />
+          </svg>
+        </Button>
+      </div>
     </div>
+  );
+}
+
+interface TransactionFormDialogProps {
+  transaction: Transaction | null;
+  accounts: Account[];
+  categories: CategoryTree[];
+  onClose: () => void;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  onSubmit: (payload: TransactionFormPayload) => Promise<void>;
+}
+
+function TransactionFormDialog({
+  transaction,
+  accounts,
+  categories,
+  onClose,
+  onSubmit,
+}: TransactionFormDialogProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const isEditing = transaction !== null;
+
+  const {
+    register,
+    handleSubmit,
+    control,
+    formState: { errors, isSubmitting },
+  } = useForm<TransactionFormValues>({
+    resolver: zodResolver(transactionFormSchema),
+    defaultValues: getTransactionFormDefaults(transaction, accounts),
+  });
+
+  const accountId = useWatch({ control, name: 'account_id' });
+  const selectedAccount = accounts.find(account => account.id === accountId);
+  const currency = selectedAccount?.currency ?? 'EUR';
+
+  async function handleFormSubmit(values: TransactionFormValues) {
+    setSubmitError(null);
+    const notes = values.notes?.trim() ? values.notes.trim() : null;
+
+    try {
+      if (transaction) {
+        await onSubmit({
+          id: transaction.id,
+          values: {
+            booked_on: values.booked_on,
+            amount_minor: values.amount_minor ?? 0,
+            description: values.description.trim(),
+            category_id: values.category_id,
+            notes,
+          },
+        });
+      } else {
+        await onSubmit({
+          id: null,
+          values: {
+            account_id: values.account_id,
+            booked_on: values.booked_on,
+            amount_minor: values.amount_minor ?? 0,
+            description: values.description.trim(),
+            category_id: values.category_id,
+            notes,
+          },
+        });
+      }
+    } catch (err) {
+      setSubmitError(
+        isApiError(err)
+          ? getErrorMessage(err)
+          : 'No se pudo guardar la transacción. Inténtalo de nuevo.'
+      );
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={isEditing ? 'Editar transacción' : 'Nueva transacción'}
+      description={
+        isEditing
+          ? 'Actualiza los datos del movimiento seleccionado.'
+          : 'Registra un ingreso o gasto en una de tus cuentas.'
+      }
+    >
+      <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4" noValidate>
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-coral bg-coral-light p-3 text-sm text-coral-dark dark:border-coral-dark-mode dark:bg-coral-dark/20 dark:text-coral-dark-mode"
+          >
+            {submitError}
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="transaction-account"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Cuenta
+          </label>
+          <select
+            id="transaction-account"
+            disabled={isEditing}
+            aria-invalid={errors.account_id ? 'true' : undefined}
+            aria-describedby={errors.account_id ? 'transaction-account-error' : undefined}
+            {...register('account_id')}
+            className={getFieldClassName(Boolean(errors.account_id))}
+          >
+            <option value="">Selecciona una cuenta</option>
+            {accounts.map(account => (
+              <option key={account.id} value={account.id}>
+                {account.name}
+                {account.archived_at ? ' (archivada)' : ''}
+              </option>
+            ))}
+          </select>
+          {isEditing && (
+            <p className="mt-1 text-xs text-ink-muted dark:text-ink-muted-dark">
+              La cuenta no se puede cambiar al editar una transacción.
+            </p>
+          )}
+          {errors.account_id?.message && (
+            <p
+              id="transaction-account-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.account_id.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="transaction-booked-on"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Fecha
+            </label>
+            <input
+              id="transaction-booked-on"
+              type="date"
+              aria-invalid={errors.booked_on ? 'true' : undefined}
+              aria-describedby={errors.booked_on ? 'transaction-booked-on-error' : undefined}
+              {...register('booked_on')}
+              className={getFieldClassName(Boolean(errors.booked_on))}
+            />
+            {errors.booked_on?.message && (
+              <p
+                id="transaction-booked-on-error"
+                role="alert"
+                className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+              >
+                {errors.booked_on.message}
+              </p>
+            )}
+          </div>
+
+          <Controller
+            control={control}
+            name="amount_minor"
+            render={({ field, fieldState }) => (
+              <MoneyInput
+                id="transaction-amount"
+                name={field.name}
+                ref={field.ref}
+                valueMinor={field.value}
+                onChangeMinor={field.onChange}
+                onBlur={field.onBlur}
+                currency={currency}
+                label="Importe"
+                hint="Usa un importe negativo para gastos y positivo para ingresos."
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="transaction-description"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Descripción
+          </label>
+          <input
+            id="transaction-description"
+            type="text"
+            autoComplete="off"
+            placeholder="Compra en el supermercado"
+            aria-invalid={errors.description ? 'true' : undefined}
+            aria-describedby={errors.description ? 'transaction-description-error' : undefined}
+            {...register('description')}
+            className={getFieldClassName(Boolean(errors.description))}
+          />
+          {errors.description?.message && (
+            <p
+              id="transaction-description-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.description.message}
+            </p>
+          )}
+        </div>
+
+        <Controller
+          control={control}
+          name="category_id"
+          render={({ field, fieldState }) => (
+            <CategorySelect
+              categories={categories}
+              value={field.value}
+              onChange={field.onChange}
+              name={field.name}
+              onBlur={field.onBlur}
+              label="Categoría"
+              placeholder="Sin categorizar"
+              allowClear
+              error={fieldState.error?.message}
+            />
+          )}
+        />
+
+        <div>
+          <label
+            htmlFor="transaction-notes"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Notas
+          </label>
+          <textarea
+            id="transaction-notes"
+            rows={3}
+            placeholder="Información adicional (opcional)"
+            aria-invalid={errors.notes ? 'true' : undefined}
+            aria-describedby={errors.notes ? 'transaction-notes-error' : undefined}
+            {...register('notes')}
+            className={getFieldClassName(Boolean(errors.notes))}
+          />
+          {errors.notes?.message && (
+            <p
+              id="transaction-notes-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.notes.message}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+            Cancelar
+          </Button>
+          <Button type="submit" isLoading={isSubmitting}>
+            {isEditing ? 'Guardar cambios' : 'Crear transacción'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -168,6 +590,9 @@ export default function TransactionsPage() {
 
   const scrollElementRef = useRef<HTMLDivElement>(null);
   const [scrollError, setScrollError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [formTarget, setFormTarget] = useState<Transaction | 'new' | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const { data: accountsData } = useQuery({
     queryKey: queryKeys.accounts.all({ include_archived: true }),
@@ -219,6 +644,62 @@ export default function TransactionsPage() {
   });
 
   const transactions = useMemo(() => data?.pages.flatMap(page => page.transactions) ?? [], [data]);
+
+  const createMutation = useMutation({
+    mutationFn: (payload: TransactionCreate) => api.post<Transaction>('/api/transactions', payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: TransactionUpdate }) =>
+      api.patch<Transaction>(`/api/transactions/${id}`, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
+    },
+  });
+
+  const categoryMutation = useMutation<
+    Transaction,
+    unknown,
+    CategoryMutationVariables,
+    CategoryMutationContext
+  >({
+    mutationFn: ({ id, category_id }) =>
+      api.patch<Transaction>(`/api/transactions/${id}`, { category_id }),
+    onMutate: async ({ id, category_id }) => {
+      const queryKey = queryKeys.transactions.infinite(filters);
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<InfiniteData<TransactionListResponse>>(queryKey);
+
+      queryClient.setQueryData<InfiniteData<TransactionListResponse>>(queryKey, current =>
+        replaceTransactionInPages(current, id, transaction => ({ ...transaction, category_id }))
+      );
+
+      return { previous, queryKey };
+    },
+    onError: (mutationError, _variables, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      setToast({
+        variant: 'error',
+        title: 'No se pudo actualizar la categoría',
+        message: isApiError(mutationError)
+          ? getErrorMessage(mutationError)
+          : 'El cambio se ha revertido. Inténtalo de nuevo.',
+      });
+    },
+    onSuccess: updated => {
+      const queryKey = queryKeys.transactions.infinite(filters);
+      queryClient.setQueryData<InfiniteData<TransactionListResponse>>(queryKey, current =>
+        replaceTransactionInPages(current, updated.id, () => updated)
+      );
+    },
+  });
 
   // The virtualizer intentionally returns non-memoizable functions; the React Compiler skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -278,6 +759,32 @@ export default function TransactionsPage() {
     });
   }
 
+  async function handleFormSubmit(payload: TransactionFormPayload) {
+    if (payload.id !== null) {
+      await updateMutation.mutateAsync({ id: payload.id, payload: payload.values });
+      setFormTarget(null);
+      setToast({
+        variant: 'success',
+        title: 'Transacción actualizada',
+        message: 'Los cambios se guardaron correctamente.',
+      });
+      return;
+    }
+
+    await createMutation.mutateAsync(payload.values);
+    setFormTarget(null);
+    setToast({
+      variant: 'success',
+      title: 'Transacción creada',
+      message: 'El movimiento se añadió correctamente.',
+    });
+  }
+
+  function handleInlineCategoryChange(transaction: Transaction, categoryId: string | null) {
+    if (transaction.category_id === categoryId) return;
+    categoryMutation.mutate({ id: transaction.id, category_id: categoryId });
+  }
+
   function handleListScroll(event: UIEvent<HTMLDivElement>) {
     const element = event.currentTarget;
     if (!hasNextPage || isFetchingNextPage) return;
@@ -323,10 +830,7 @@ export default function TransactionsPage() {
             Consulta y filtra tus movimientos financieros
           </p>
         </div>
-        <Link
-          to="/transactions/new"
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sky-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky focus-visible:ring-offset-2 focus-visible:ring-offset-paper dark:focus-visible:ring-offset-paper-dark"
-        >
+        <Button onClick={() => setFormTarget('new')}>
           <svg
             className="h-4 w-4"
             fill="none"
@@ -337,7 +841,7 @@ export default function TransactionsPage() {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
           Nueva transacción
-        </Link>
+        </Button>
       </header>
 
       <form
@@ -474,7 +978,7 @@ export default function TransactionsPage() {
           className="overflow-hidden rounded-xl border border-border bg-paper dark:border-border-dark dark:bg-paper-dark"
           aria-busy="true"
         >
-          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto] gap-3 border-b border-border px-4 py-3 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem] dark:border-border-dark">
+          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] gap-3 border-b border-border px-4 py-3 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark">
             <Skeleton className="h-3 w-16" />
             <Skeleton className="h-3 w-28" />
             <Skeleton className="h-3 w-16 justify-self-end" />
@@ -482,7 +986,7 @@ export default function TransactionsPage() {
           {[0, 1, 2, 3, 4].map(index => (
             <div
               key={index}
-              className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 last:border-b-0 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem] dark:border-border-dark"
+              className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border px-4 last:border-b-0 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark"
             >
               <Skeleton className="h-3 w-20" />
               <Skeleton className="h-4 w-2/3" />
@@ -530,12 +1034,7 @@ export default function TransactionsPage() {
                 Limpiar filtros
               </Button>
             ) : (
-              <Link
-                to="/transactions/new"
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sky-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky focus-visible:ring-offset-2"
-              >
-                Nueva transacción
-              </Link>
+              <Button onClick={() => setFormTarget('new')}>Nueva transacción</Button>
             )
           }
         />
@@ -545,12 +1044,13 @@ export default function TransactionsPage() {
             <div className="h-1 animate-pulse bg-sky" aria-hidden="true" />
           )}
 
-          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-paper-muted/50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem] dark:border-border-dark dark:bg-paper-muted-dark/40 dark:text-ink-muted-dark">
+          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border bg-paper-muted/50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:bg-paper-muted-dark/40 dark:text-ink-muted-dark">
             <span>Fecha</span>
             <span>Descripción</span>
             <span className="hidden md:block">Categoría</span>
             <span className="hidden md:block">Cuenta</span>
             <span className="justify-self-end">Importe</span>
+            <span className="sr-only">Acciones</span>
           </div>
 
           <div
@@ -593,7 +1093,16 @@ export default function TransactionsPage() {
                       transaction={transaction}
                       accountName={accountName}
                       categoryName={categoryName}
+                      categoryOptions={categoryOptions}
                       currency={currency}
+                      isCategorySaving={
+                        categoryMutation.isPending &&
+                        categoryMutation.variables?.id === transaction.id
+                      }
+                      onCategoryChange={categoryId =>
+                        handleInlineCategoryChange(transaction, categoryId)
+                      }
+                      onEdit={() => setFormTarget(transaction)}
                     />
                   </div>
                 );
@@ -626,6 +1135,25 @@ export default function TransactionsPage() {
               </p>
             )}
           </div>
+        </div>
+      )}
+
+      {formTarget && (
+        <TransactionFormDialog
+          key={formTarget === 'new' ? 'create' : formTarget.id}
+          transaction={formTarget === 'new' ? null : formTarget}
+          accounts={accountsData?.accounts ?? []}
+          categories={categoriesData ?? []}
+          onClose={() => setFormTarget(null)}
+          onSubmit={handleFormSubmit}
+        />
+      )}
+
+      {toast && (
+        <div className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm">
+          <Toast variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>
+            {toast.message}
+          </Toast>
         </div>
       )}
     </div>

@@ -271,19 +271,47 @@ export const handlers = [
   http.post('/api/transactions', async ({ request }) => {
     await delay(100);
     const body = (await request.json()) as Record<string, unknown>;
+    const now = new Date().toISOString();
     return HttpResponse.json(
       {
         id: crypto.randomUUID(),
         user_id: 'user-1',
-        ...body,
+        account_id: '1',
+        booked_on: new Date().toISOString().split('T')[0],
+        amount_minor: 0,
+        description: 'Test transaction',
+        category_id: null,
         transfer_id: null,
         import_hash: null,
         notes: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: now,
+        updated_at: now,
+        ...body,
       },
       { status: 201 }
     );
+  }),
+
+  // Transactions: update
+  http.patch('/api/transactions/:txn_id', async ({ params, request }) => {
+    await delay(100);
+    const body = (await request.json()) as Record<string, unknown>;
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      user_id: 'user-1',
+      account_id: '1',
+      booked_on: new Date().toISOString().split('T')[0],
+      amount_minor: 1000,
+      description: 'Test transaction',
+      category_id: null,
+      transfer_id: null,
+      import_hash: null,
+      notes: null,
+      created_at: now,
+      updated_at: now,
+      ...body,
+      id: params.txn_id,
+    });
   }),
 
   // Transactions: get

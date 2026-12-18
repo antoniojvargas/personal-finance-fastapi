@@ -277,6 +277,112 @@ describe('TransactionsPage', () => {
     expect(container.querySelector<HTMLInputElement>('#transactions-search')?.value).toBe('');
   });
 
+  it('optimistically updates the inline category and rolls back on error', async () => {
+    let releasePatch: (() => void) | undefined;
+    const patchGate = new Promise<void>(resolve => {
+      releasePatch = resolve;
+    });
+
+    server.use(
+      ...referenceDataHandlers(),
+      http.get('http://localhost/api/transactions', () =>
+        HttpResponse.json({
+          transactions: [makeTransaction()],
+          next_cursor: null,
+        })
+      ),
+      http.patch('http://localhost/api/transactions/tx-1', async () => {
+        await patchGate;
+        return HttpResponse.json(
+          {
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'No se pudo actualizar la categoría',
+              details: [],
+            },
+          },
+          { status: 500 }
+        );
+      })
+    );
+
+    const { container } = renderRouter('/transactions');
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('Compra semanal');
+    });
+
+    const categorySelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Categoría de Compra semanal"]'
+    )!;
+    expect(categorySelect.value).toBe('cat-1');
+
+    setSelectValue(categorySelect, 'cat-2');
+    await waitFor(() => {
+      expect(categorySelect.value).toBe('cat-2');
+    });
+
+    await act(async () => {
+      releasePatch?.();
+    });
+
+    await waitFor(() => {
+      expect(categorySelect.value).toBe('cat-1');
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('No se pudo actualizar la categoría');
+    });
+  });
+
+  it('opens the create and edit transaction dialogs', async () => {
+    const patchedBodies: Array<Record<string, unknown>> = [];
+
+    server.use(
+      ...referenceDataHandlers(),
+      http.get('http://localhost/api/transactions', () =>
+        HttpResponse.json({
+          transactions: [makeTransaction()],
+          next_cursor: null,
+        })
+      ),
+      http.patch('http://localhost/api/transactions/tx-1', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        patchedBodies.push(body);
+        return HttpResponse.json(makeTransaction({ ...body } as Partial<Transaction>));
+      })
+    );
+
+    const { container } = renderRouter('/transactions');
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('Compra semanal');
+    });
+
+    await click(findButton(container, 'Nueva transacción')!);
+    expect(container.querySelector('dialog[open]')?.textContent).toContain('Nueva transacción');
+    await click(findButton(container, 'Cancelar')!);
+
+    const editButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Editar Compra semanal"]'
+    )!;
+    await click(editButton);
+    const dialog = container.querySelector('dialog[open]')!;
+    expect(dialog.textContent).toContain('Editar transacción');
+    const descriptionInput = dialog.querySelector<HTMLInputElement>('#transaction-description')!;
+    expect(descriptionInput.value).toBe('Compra semanal');
+
+    setInputValue(descriptionInput, 'Compra semanal editada');
+    await submitForm(dialog.querySelector('form')!);
+
+    await waitFor(() => {
+      expect(patchedBodies).toHaveLength(1);
+    });
+    expect(patchedBodies[0].description).toBe('Compra semanal editada');
+    await waitFor(() => {
+      expect(container.textContent).toContain('Transacción actualizada');
+    });
+  });
+
   it('virtualizes the list and loads the next cursor page on scroll', async () => {
     const cursors: Array<string | null> = [];
     const firstPage = Array.from({ length: 25 }, (_, index) =>

@@ -69,6 +69,8 @@ export const queryKeys = {
       q?: string;
       uncategorized?: boolean;
     }) => key('transactions', 'infinite', filters ?? {}),
+    /** Prefix key for every cursor-based infinite list */
+    infiniteAll: () => key('transactions', 'infinite'),
     /** Single transaction by ID */
     detail: (id: string) => key('transactions', 'detail', id),
     /** Transaction statistics/summary */
