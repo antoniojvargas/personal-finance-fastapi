@@ -146,6 +146,10 @@ addopts = [
     "--strict-markers",
     "--strict-config",
     "-p no:warnings",
+    "--cov=finance",
+    "--cov-report=term-missing",
+    "--cov-report=html",
+    "--cov-branch",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",
@@ -166,3 +170,7 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
+fail_under = 80
+
+[tool.coverage.html]
+directory = "htmlcov"
