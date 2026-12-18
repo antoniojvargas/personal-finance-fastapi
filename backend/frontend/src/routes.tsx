@@ -1,4 +1,5 @@
-import { createBrowserRouter, lazy, redirect } from 'react-router';
+import { lazy } from 'react';
+import { createBrowserRouter, redirect } from 'react-router';
 import { isApiError } from './api/client';
 import { queryClient } from './api/queryClient';
 import { meQueryOptions } from './hooks/useMe';

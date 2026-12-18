@@ -55,7 +55,7 @@ function createTestClient() {
   const baseUrl = 'http://localhost';
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<{ response: Response; data?: T }> {
-    const url = `${baseUrl}${path}`;
+    const url = path.startsWith('http') ? path : `${baseUrl}${path}`;
     const response = await fetch(url, {
       ...init,
       credentials: 'include',
