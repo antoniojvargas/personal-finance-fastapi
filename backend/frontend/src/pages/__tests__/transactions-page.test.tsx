@@ -282,6 +282,7 @@ describe('TransactionsPage', () => {
     const patchGate = new Promise<void>(resolve => {
       releasePatch = resolve;
     });
+    let patchBody: Record<string, unknown> | null = null;
 
     server.use(
       ...referenceDataHandlers(),
@@ -291,7 +292,8 @@ describe('TransactionsPage', () => {
           next_cursor: null,
         })
       ),
-      http.patch('http://localhost/api/transactions/tx-1', async () => {
+      http.patch('http://localhost/api/transactions/tx-1', async ({ request }) => {
+        patchBody = (await request.json()) as Record<string, unknown>;
         await patchGate;
         return HttpResponse.json(
           {
@@ -321,6 +323,9 @@ describe('TransactionsPage', () => {
     await waitFor(() => {
       expect(categorySelect.value).toBe('cat-2');
     });
+    await waitFor(() => {
+      expect(patchBody).toEqual({ category_id: 'cat-2' });
+    });
 
     await act(async () => {
       releasePatch?.();
@@ -331,6 +336,45 @@ describe('TransactionsPage', () => {
     });
     await waitFor(() => {
       expect(container.textContent).toContain('No se pudo actualizar la categoría');
+    });
+  });
+
+  it('keeps the inline category after a successful optimistic update', async () => {
+    const patchBodies: Array<Record<string, unknown>> = [];
+
+    server.use(
+      ...referenceDataHandlers(),
+      http.get('http://localhost/api/transactions', () =>
+        HttpResponse.json({
+          transactions: [makeTransaction()],
+          next_cursor: null,
+        })
+      ),
+      http.patch('http://localhost/api/transactions/tx-1', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        patchBodies.push(body);
+        return HttpResponse.json(
+          makeTransaction({ category_id: (body.category_id as string | null) ?? null })
+        );
+      })
+    );
+
+    const { container } = renderRouter('/transactions');
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('Compra semanal');
+    });
+
+    const categorySelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Categoría de Compra semanal"]'
+    )!;
+    setSelectValue(categorySelect, 'cat-2');
+
+    await waitFor(() => {
+      expect(patchBodies).toEqual([{ category_id: 'cat-2' }]);
+    });
+    await waitFor(() => {
+      expect(categorySelect.value).toBe('cat-2');
     });
   });
 
