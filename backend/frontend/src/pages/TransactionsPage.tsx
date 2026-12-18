@@ -1,362 +1,1583 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router';
-import { api } from '../api/client';
+import { useMemo, useRef, useState } from 'react';
+import type { FormEvent, UIEvent } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryKey,
+} from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useSearchParams } from 'react-router';
+import { api, getErrorMessage, isApiError } from '../api/client';
 import { queryKeys } from '../api/keys';
+import type { components } from '../api/types';
+import {
+  Amount,
+  Button,
+  CategorySelect,
+  Dialog,
+  EmptyState,
+  MoneyInput,
+  Skeleton,
+  Toast,
+  type ToastVariant,
+} from '../components/ui';
+import { cn } from '../lib/cn';
 
-interface Transaction {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-  type: 'income' | 'expense' | 'transfer';
-  category?: { id: string; name: string; color: string } | null;
-  account: { id: string; name: string };
-  notes?: string;
+type Transaction = components['schemas']['TransactionOut'];
+type TransactionCreate = components['schemas']['TransactionCreate'];
+type TransactionUpdate = components['schemas']['TransactionUpdate'];
+type TransferCreate =
+  components['schemas']['finance__modules__transactions__router__TransferCreate'];
+type TransactionListResponse = components['schemas']['TransactionListResponse'];
+type Account = components['schemas']['AccountOut'];
+type AccountListResponse = components['schemas']['AccountListResponse'];
+type CategoryTree = components['schemas']['CategoryTreeOut'];
+
+interface TransactionFilters {
+  account_id?: string;
+  category_id?: string;
+  from_date?: string;
+  to_date?: string;
+  q?: string;
+  uncategorized?: boolean;
 }
 
-interface TransactionsResponse {
-  data: Transaction[];
-  meta: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
+interface CategoryOption {
+  id: string;
+  label: string;
+}
+
+type ToastState = {
+  variant: ToastVariant;
+  title: string;
+  message: string;
+};
+
+const transactionFormSchema = z
+  .object({
+    account_id: z.string().min(1, 'Selecciona una cuenta'),
+    booked_on: z.string().min(1, 'La fecha es obligatoria'),
+    amount_minor: z.number().int('El importe debe ser un número válido').nullable(),
+    description: z
+      .string()
+      .trim()
+      .min(1, 'La descripción es obligatoria')
+      .max(500, 'La descripción no puede superar los 500 caracteres'),
+    category_id: z.string().nullable(),
+    notes: z.string().max(2000, 'Las notas no pueden superar los 2000 caracteres').nullable(),
+  })
+  .refine(values => values.amount_minor !== null, {
+    message: 'El importe es obligatorio',
+    path: ['amount_minor'],
+  });
+
+type TransactionFormValues = z.infer<typeof transactionFormSchema>;
+
+type TransactionFormPayload =
+  { id: null; values: TransactionCreate } | { id: string; values: TransactionUpdate };
+
+const transferFormSchema = z
+  .object({
+    from_account_id: z.string().min(1, 'Selecciona la cuenta origen'),
+    to_account_id: z.string().min(1, 'Selecciona la cuenta destino'),
+    booked_on: z.string().min(1, 'La fecha es obligatoria'),
+    from_amount_minor: z.number().int('El importe debe ser un número válido').nullable(),
+    to_amount_minor: z.number().int('El importe debe ser un número válido').nullable(),
+    description: z
+      .string()
+      .trim()
+      .min(1, 'La descripción es obligatoria')
+      .max(500, 'La descripción no puede superar los 500 caracteres'),
+    category_id: z.string().nullable(),
+    notes: z.string().max(2000, 'Las notas no pueden superar los 2000 caracteres').nullable(),
+  })
+  .refine(values => values.from_amount_minor !== null && values.from_amount_minor > 0, {
+    message: 'El importe debe ser mayor que cero',
+    path: ['from_amount_minor'],
+  })
+  .refine(values => values.to_amount_minor === null || values.to_amount_minor > 0, {
+    message: 'El importe recibido debe ser mayor que cero',
+    path: ['to_amount_minor'],
+  })
+  .refine(
+    values =>
+      !values.from_account_id ||
+      !values.to_account_id ||
+      values.from_account_id !== values.to_account_id,
+    {
+      message: 'La cuenta destino debe ser diferente a la cuenta origen',
+      path: ['to_account_id'],
+    }
+  );
+
+type TransferFormValues = z.infer<typeof transferFormSchema>;
+
+interface CategoryMutationVariables {
+  id: string;
+  category_id: string | null;
+}
+
+interface CategoryMutationContext {
+  previous?: InfiniteData<TransactionListResponse>;
+  queryKey: QueryKey;
+}
+
+const PAGE_SIZE = 25;
+const ROW_HEIGHT = 76;
+const MAX_LIST_HEIGHT = 600;
+const LOAD_MORE_THRESHOLD = 240;
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getTransactionFormDefaults(
+  transaction: Transaction | null,
+  accounts: Account[]
+): TransactionFormValues {
+  return {
+    account_id: transaction?.account_id ?? accounts[0]?.id ?? '',
+    booked_on: transaction?.booked_on ?? todayIsoDate(),
+    amount_minor: transaction?.amount_minor ?? null,
+    description: transaction?.description ?? '',
+    category_id: transaction?.category_id ?? null,
+    notes: transaction?.notes ?? '',
   };
 }
 
-interface Filters {
-  account_id?: string;
-  category_id?: string;
-  date_from?: string;
-  date_to?: string;
-  search?: string;
-  page?: number;
-  limit?: number;
+function getTransferFormDefaults(accounts: Account[]): TransferFormValues {
+  const activeAccounts = accounts.filter(account => account.archived_at === null);
+  const availableAccounts = activeAccounts.length > 0 ? activeAccounts : accounts;
+
+  return {
+    from_account_id: availableAccounts[0]?.id ?? '',
+    to_account_id: availableAccounts[1]?.id ?? '',
+    booked_on: todayIsoDate(),
+    from_amount_minor: null,
+    to_amount_minor: null,
+    description: '',
+    category_id: null,
+    notes: '',
+  };
+}
+
+function getFieldClassName(hasError: boolean): string {
+  return cn(
+    'w-full rounded-lg border bg-paper px-4 py-2.5 text-ink placeholder-ink-muted transition-colors focus:outline-none focus:ring-2 dark:bg-paper-dark dark:text-ink-dark dark:placeholder-ink-muted-dark',
+    hasError
+      ? 'border-coral focus:ring-coral dark:border-coral-dark-mode'
+      : 'border-border focus:border-transparent focus:ring-sky dark:border-border-dark'
+  );
+}
+
+function replaceTransactionInPages(
+  data: InfiniteData<TransactionListResponse> | undefined,
+  transactionId: string,
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  update: (transaction: Transaction) => Transaction
+): InfiniteData<TransactionListResponse> | undefined {
+  if (!data) return data;
+
+  return {
+    ...data,
+    pages: data.pages.map(page => ({
+      ...page,
+      transactions: page.transactions.map(transaction =>
+        transaction.id === transactionId ? update(transaction) : transaction
+      ),
+    })),
+  };
+}
+
+function readFilters(searchParams: URLSearchParams): TransactionFilters {
+  const filters: TransactionFilters = {};
+
+  const q = searchParams.get('q')?.trim();
+  if (q) filters.q = q;
+
+  const accountId = searchParams.get('account_id');
+  if (accountId) filters.account_id = accountId;
+
+  const categoryId = searchParams.get('category_id');
+  if (categoryId) filters.category_id = categoryId;
+
+  const fromDate = searchParams.get('from_date');
+  if (fromDate) filters.from_date = fromDate;
+
+  const toDate = searchParams.get('to_date');
+  if (toDate) filters.to_date = toDate;
+
+  if (searchParams.get('uncategorized') === 'true') filters.uncategorized = true;
+
+  return filters;
+}
+
+function flattenCategories(
+  categories: CategoryTree[],
+  ancestors: string[] = []
+): { options: CategoryOption[]; namesById: Map<string, string> } {
+  const options: CategoryOption[] = [];
+  const namesById = new Map<string, string>();
+
+  for (const category of categories) {
+    const path = [...ancestors, category.name];
+    namesById.set(category.id, category.name);
+    options.push({
+      id: category.id,
+      label: path.join(' / '),
+    });
+    if (category.children.length > 0) {
+      const nested = flattenCategories(category.children, path);
+      options.push(...nested.options);
+      nested.namesById.forEach((name, id) => namesById.set(id, name));
+    }
+  }
+
+  return { options, namesById };
+}
+
+function formatDate(value: string): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('es-ES', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
+}
+
+const fieldClassName =
+  'w-full rounded-lg border border-border bg-paper px-3 py-2.5 text-sm text-ink placeholder-ink-muted transition-colors focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark dark:placeholder-ink-muted-dark';
+
+interface TransactionRowProps {
+  transaction: Transaction;
+  accountName: string;
+  categoryName: string;
+  categoryOptions: CategoryOption[];
+  currency: string;
+  isCategorySaving: boolean;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  onCategoryChange: (categoryId: string | null) => void;
+  onEdit: () => void;
+}
+
+function TransactionRow({
+  transaction,
+  accountName,
+  categoryName,
+  categoryOptions,
+  currency,
+  isCategorySaving,
+  onCategoryChange,
+  onEdit,
+}: TransactionRowProps) {
+  const isTransfer = transaction.transfer_id !== null;
+
+  return (
+    <div className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border px-4 text-sm transition-colors hover:bg-paper-muted/50 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:hover:bg-paper-muted-dark/30">
+      <time
+        dateTime={transaction.booked_on}
+        className="whitespace-nowrap text-sm text-ink-muted dark:text-ink-muted-dark"
+      >
+        {formatDate(transaction.booked_on)}
+      </time>
+
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="truncate font-medium text-ink dark:text-ink-dark">
+            {transaction.description}
+          </p>
+          {isTransfer && (
+            <span className="shrink-0 rounded bg-amber-light px-1.5 py-0.5 text-[10px] font-medium text-amber-dark dark:bg-amber-dark/20 dark:text-amber-dark-mode">
+              Transferencia
+            </span>
+          )}
+        </div>
+        <p className="h-4 truncate text-xs text-ink-muted dark:text-ink-muted-dark">
+          <span className="md:hidden">
+            {categoryName} · {accountName}
+          </span>
+          {transaction.notes && <span className="hidden md:inline">{transaction.notes}</span>}
+        </p>
+      </div>
+
+      <div className="hidden min-w-0 md:block">
+        <select
+          aria-label={`Categoría de ${transaction.description}`}
+          value={transaction.category_id ?? ''}
+          onChange={event => onCategoryChange(event.target.value || null)}
+          disabled={isCategorySaving}
+          className="w-full max-w-[9.5rem] cursor-pointer truncate rounded-full border border-transparent bg-paper-muted px-2 py-0.5 text-xs text-ink-muted transition-colors hover:border-border focus:border-transparent focus:outline-none focus:ring-2 focus:ring-sky disabled:cursor-wait disabled:opacity-60 dark:bg-paper-muted-dark dark:text-ink-muted-dark dark:hover:border-border-dark"
+        >
+          <option value="">Sin categorizar</option>
+          {categoryOptions.map(option => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="hidden min-w-0 md:block">
+        <p className="truncate text-sm text-ink-muted dark:text-ink-muted-dark">{accountName}</p>
+      </div>
+
+      <div className="justify-self-end">
+        <Amount
+          amountMinor={transaction.amount_minor}
+          currency={currency}
+          className="whitespace-nowrap text-sm"
+        />
+      </div>
+
+      <div className="justify-self-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="px-2"
+          aria-label={`Editar ${transaction.description}`}
+          onClick={onEdit}
+        >
+          <svg
+            className="h-4 w-4"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+            />
+          </svg>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+interface TransactionFormDialogProps {
+  transaction: Transaction | null;
+  accounts: Account[];
+  categories: CategoryTree[];
+  onClose: () => void;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  onSubmit: (payload: TransactionFormPayload) => Promise<void>;
+}
+
+function TransactionFormDialog({
+  transaction,
+  accounts,
+  categories,
+  onClose,
+  onSubmit,
+}: TransactionFormDialogProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const isEditing = transaction !== null;
+
+  const {
+    register,
+    handleSubmit,
+    control,
+    formState: { errors, isSubmitting },
+  } = useForm<TransactionFormValues>({
+    resolver: zodResolver(transactionFormSchema),
+    defaultValues: getTransactionFormDefaults(transaction, accounts),
+  });
+
+  const accountId = useWatch({ control, name: 'account_id' });
+  const selectedAccount = accounts.find(account => account.id === accountId);
+  const currency = selectedAccount?.currency ?? 'EUR';
+
+  async function handleFormSubmit(values: TransactionFormValues) {
+    setSubmitError(null);
+    const notes = values.notes?.trim() ? values.notes.trim() : null;
+
+    try {
+      if (transaction) {
+        await onSubmit({
+          id: transaction.id,
+          values: {
+            booked_on: values.booked_on,
+            amount_minor: values.amount_minor ?? 0,
+            description: values.description.trim(),
+            category_id: values.category_id,
+            notes,
+          },
+        });
+      } else {
+        await onSubmit({
+          id: null,
+          values: {
+            account_id: values.account_id,
+            booked_on: values.booked_on,
+            amount_minor: values.amount_minor ?? 0,
+            description: values.description.trim(),
+            category_id: values.category_id,
+            notes,
+          },
+        });
+      }
+    } catch (err) {
+      setSubmitError(
+        isApiError(err)
+          ? getErrorMessage(err)
+          : 'No se pudo guardar la transacción. Inténtalo de nuevo.'
+      );
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={isEditing ? 'Editar transacción' : 'Nueva transacción'}
+      description={
+        isEditing
+          ? 'Actualiza los datos del movimiento seleccionado.'
+          : 'Registra un ingreso o gasto en una de tus cuentas.'
+      }
+    >
+      <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4" noValidate>
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-coral bg-coral-light p-3 text-sm text-coral-dark dark:border-coral-dark-mode dark:bg-coral-dark/20 dark:text-coral-dark-mode"
+          >
+            {submitError}
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="transaction-account"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Cuenta
+          </label>
+          <select
+            id="transaction-account"
+            disabled={isEditing}
+            aria-invalid={errors.account_id ? 'true' : undefined}
+            aria-describedby={errors.account_id ? 'transaction-account-error' : undefined}
+            {...register('account_id')}
+            className={getFieldClassName(Boolean(errors.account_id))}
+          >
+            <option value="">Selecciona una cuenta</option>
+            {accounts.map(account => (
+              <option key={account.id} value={account.id}>
+                {account.name}
+                {account.archived_at ? ' (archivada)' : ''}
+              </option>
+            ))}
+          </select>
+          {isEditing && (
+            <p className="mt-1 text-xs text-ink-muted dark:text-ink-muted-dark">
+              La cuenta no se puede cambiar al editar una transacción.
+            </p>
+          )}
+          {errors.account_id?.message && (
+            <p
+              id="transaction-account-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.account_id.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="transaction-booked-on"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Fecha
+            </label>
+            <input
+              id="transaction-booked-on"
+              type="date"
+              aria-invalid={errors.booked_on ? 'true' : undefined}
+              aria-describedby={errors.booked_on ? 'transaction-booked-on-error' : undefined}
+              {...register('booked_on')}
+              className={getFieldClassName(Boolean(errors.booked_on))}
+            />
+            {errors.booked_on?.message && (
+              <p
+                id="transaction-booked-on-error"
+                role="alert"
+                className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+              >
+                {errors.booked_on.message}
+              </p>
+            )}
+          </div>
+
+          <Controller
+            control={control}
+            name="amount_minor"
+            render={({ field, fieldState }) => (
+              <MoneyInput
+                id="transaction-amount"
+                name={field.name}
+                ref={field.ref}
+                valueMinor={field.value}
+                onChangeMinor={field.onChange}
+                onBlur={field.onBlur}
+                currency={currency}
+                label="Importe"
+                hint="Usa un importe negativo para gastos y positivo para ingresos."
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="transaction-description"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Descripción
+          </label>
+          <input
+            id="transaction-description"
+            type="text"
+            autoComplete="off"
+            placeholder="Compra en el supermercado"
+            aria-invalid={errors.description ? 'true' : undefined}
+            aria-describedby={errors.description ? 'transaction-description-error' : undefined}
+            {...register('description')}
+            className={getFieldClassName(Boolean(errors.description))}
+          />
+          {errors.description?.message && (
+            <p
+              id="transaction-description-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.description.message}
+            </p>
+          )}
+        </div>
+
+        <Controller
+          control={control}
+          name="category_id"
+          render={({ field, fieldState }) => (
+            <CategorySelect
+              categories={categories}
+              value={field.value}
+              onChange={field.onChange}
+              name={field.name}
+              onBlur={field.onBlur}
+              label="Categoría"
+              placeholder="Sin categorizar"
+              allowClear
+              error={fieldState.error?.message}
+            />
+          )}
+        />
+
+        <div>
+          <label
+            htmlFor="transaction-notes"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Notas
+          </label>
+          <textarea
+            id="transaction-notes"
+            rows={3}
+            placeholder="Información adicional (opcional)"
+            aria-invalid={errors.notes ? 'true' : undefined}
+            aria-describedby={errors.notes ? 'transaction-notes-error' : undefined}
+            {...register('notes')}
+            className={getFieldClassName(Boolean(errors.notes))}
+          />
+          {errors.notes?.message && (
+            <p
+              id="transaction-notes-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.notes.message}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+            Cancelar
+          </Button>
+          <Button type="submit" isLoading={isSubmitting}>
+            {isEditing ? 'Guardar cambios' : 'Crear transacción'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+interface TransferFormDialogProps {
+  accounts: Account[];
+  categories: CategoryTree[];
+  onClose: () => void;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  onSubmit: (payload: TransferCreate) => Promise<void>;
+}
+
+function TransferFormDialog({ accounts, categories, onClose, onSubmit }: TransferFormDialogProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    control,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<TransferFormValues>({
+    resolver: zodResolver(transferFormSchema),
+    defaultValues: getTransferFormDefaults(accounts),
+  });
+
+  const fromAccountId = useWatch({ control, name: 'from_account_id' }) ?? '';
+  const toAccountId = useWatch({ control, name: 'to_account_id' }) ?? '';
+  const fromAccount = accounts.find(account => account.id === fromAccountId);
+  const toAccount = accounts.find(account => account.id === toAccountId);
+  const fromCurrency = fromAccount?.currency ?? 'EUR';
+  const toCurrency = toAccount?.currency ?? 'EUR';
+  const currenciesDiffer = Boolean(
+    fromAccount && toAccount && fromAccount.currency !== toAccount.currency
+  );
+
+  async function handleFormSubmit(values: TransferFormValues) {
+    setSubmitError(null);
+    const fromAmount = values.from_amount_minor ?? 0;
+    const toAmount = currenciesDiffer ? values.to_amount_minor : fromAmount;
+
+    if (currenciesDiffer && (toAmount === null || toAmount <= 0)) {
+      setError('to_amount_minor', {
+        type: 'manual',
+        message:
+          toAmount === null
+            ? 'El importe recibido es obligatorio'
+            : 'El importe recibido debe ser mayor que cero',
+      });
+      return;
+    }
+
+    const notes = values.notes?.trim() ? values.notes.trim() : null;
+
+    try {
+      await onSubmit({
+        from_account_id: values.from_account_id,
+        to_account_id: values.to_account_id,
+        booked_on: values.booked_on,
+        from_amount_minor: -fromAmount,
+        to_amount_minor: toAmount ?? fromAmount,
+        description: values.description.trim(),
+        category_id: values.category_id,
+        notes,
+      });
+    } catch (err) {
+      setSubmitError(
+        isApiError(err)
+          ? getErrorMessage(err)
+          : 'No se pudo crear la transferencia. Inténtalo de nuevo.'
+      );
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Nueva transferencia"
+      description="Mueve dinero entre dos de tus cuentas."
+    >
+      <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4" noValidate>
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-coral bg-coral-light p-3 text-sm text-coral-dark dark:border-coral-dark-mode dark:bg-coral-dark/20 dark:text-coral-dark-mode"
+          >
+            {submitError}
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="transfer-from-account"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Cuenta origen
+            </label>
+            <select
+              id="transfer-from-account"
+              aria-invalid={errors.from_account_id ? 'true' : undefined}
+              aria-describedby={errors.from_account_id ? 'transfer-from-account-error' : undefined}
+              {...register('from_account_id')}
+              className={getFieldClassName(Boolean(errors.from_account_id))}
+            >
+              <option value="">Selecciona una cuenta</option>
+              {accounts.map(account => (
+                <option key={account.id} value={account.id}>
+                  {account.name} ({account.currency}){account.archived_at ? ' · archivada' : ''}
+                </option>
+              ))}
+            </select>
+            {errors.from_account_id?.message && (
+              <p
+                id="transfer-from-account-error"
+                role="alert"
+                className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+              >
+                {errors.from_account_id.message}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="transfer-to-account"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Cuenta destino
+            </label>
+            <select
+              id="transfer-to-account"
+              aria-invalid={errors.to_account_id ? 'true' : undefined}
+              aria-describedby={errors.to_account_id ? 'transfer-to-account-error' : undefined}
+              {...register('to_account_id')}
+              className={getFieldClassName(Boolean(errors.to_account_id))}
+            >
+              <option value="">Selecciona una cuenta</option>
+              {accounts.map(account => (
+                <option key={account.id} value={account.id}>
+                  {account.name} ({account.currency}){account.archived_at ? ' · archivada' : ''}
+                </option>
+              ))}
+            </select>
+            {errors.to_account_id?.message && (
+              <p
+                id="transfer-to-account-error"
+                role="alert"
+                className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+              >
+                {errors.to_account_id.message}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="transfer-booked-on"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Fecha
+          </label>
+          <input
+            id="transfer-booked-on"
+            type="date"
+            aria-invalid={errors.booked_on ? 'true' : undefined}
+            aria-describedby={errors.booked_on ? 'transfer-booked-on-error' : undefined}
+            {...register('booked_on')}
+            className={getFieldClassName(Boolean(errors.booked_on))}
+          />
+          {errors.booked_on?.message && (
+            <p
+              id="transfer-booked-on-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.booked_on.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Controller
+            control={control}
+            name="from_amount_minor"
+            render={({ field, fieldState }) => (
+              <MoneyInput
+                id="transfer-from-amount"
+                name={field.name}
+                ref={field.ref}
+                valueMinor={field.value}
+                onChangeMinor={field.onChange}
+                onBlur={field.onBlur}
+                currency={fromCurrency}
+                label={`Importe a transferir (${fromCurrency})`}
+                hint="Introduce un importe positivo."
+                allowNegative={false}
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+
+          {currenciesDiffer && (
+            <Controller
+              control={control}
+              name="to_amount_minor"
+              render={({ field, fieldState }) => (
+                <MoneyInput
+                  id="transfer-to-amount"
+                  name={field.name}
+                  ref={field.ref}
+                  valueMinor={field.value}
+                  onChangeMinor={field.onChange}
+                  onBlur={field.onBlur}
+                  currency={toCurrency}
+                  label={`Importe recibido (${toCurrency})`}
+                  hint={`Cantidad que llegará a la cuenta destino en ${toCurrency}.`}
+                  allowNegative={false}
+                  error={fieldState.error?.message}
+                />
+              )}
+            />
+          )}
+        </div>
+
+        {fromAccount && toAccount && !currenciesDiffer && (
+          <p className="text-xs text-ink-muted dark:text-ink-muted-dark">
+            Ambas cuentas usan {fromCurrency}; se usará el mismo importe en la cuenta destino.
+          </p>
+        )}
+
+        <div>
+          <label
+            htmlFor="transfer-description"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Descripción
+          </label>
+          <input
+            id="transfer-description"
+            type="text"
+            autoComplete="off"
+            placeholder="Ahorro mensual"
+            aria-invalid={errors.description ? 'true' : undefined}
+            aria-describedby={errors.description ? 'transfer-description-error' : undefined}
+            {...register('description')}
+            className={getFieldClassName(Boolean(errors.description))}
+          />
+          {errors.description?.message && (
+            <p
+              id="transfer-description-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.description.message}
+            </p>
+          )}
+        </div>
+
+        <Controller
+          control={control}
+          name="category_id"
+          render={({ field, fieldState }) => (
+            <CategorySelect
+              categories={categories}
+              value={field.value}
+              onChange={field.onChange}
+              name={field.name}
+              onBlur={field.onBlur}
+              label="Categoría"
+              placeholder="Sin categorizar"
+              allowClear
+              error={fieldState.error?.message}
+            />
+          )}
+        />
+
+        <div>
+          <label
+            htmlFor="transfer-notes"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Notas
+          </label>
+          <textarea
+            id="transfer-notes"
+            rows={2}
+            placeholder="Información adicional (opcional)"
+            aria-invalid={errors.notes ? 'true' : undefined}
+            aria-describedby={errors.notes ? 'transfer-notes-error' : undefined}
+            {...register('notes')}
+            className={getFieldClassName(Boolean(errors.notes))}
+          />
+          {errors.notes?.message && (
+            <p
+              id="transfer-notes-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.notes.message}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+            Cancelar
+          </Button>
+          <Button type="submit" isLoading={isSubmitting}>
+            Crear transferencia
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
 }
 
 /**
- * Transactions Page - Heavy page with table, filters, pagination.
- * Uses lazy loading for performance.
+ * Transactions Page - Cursor-based infinite list with virtualized rows and
+ * filters synchronized to the URL query string.
  */
 export default function TransactionsPage() {
-  const [filters, setFilters] = useState<Filters>({
-    page: 1,
-    limit: 20,
-  });
-  const [search, setSearch] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchParamsString = searchParams.toString();
+  const filters = useMemo(
+    () => readFilters(new URLSearchParams(searchParamsString)),
+    [searchParamsString]
+  );
+  const hasActiveFilters = Object.keys(filters).length > 0;
 
-  const { data, isLoading, isFetching } = useQuery({
-    queryKey: queryKeys.transactions.all(filters),
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value !== undefined && value !== null && value !== '') {
-          params.append(key, String(value));
-        }
-      });
-      const response = await fetch(`/api/transactions?${params.toString()}`, {
-        credentials: 'include',
-      });
-      if (!response.ok) throw new Error('Failed to fetch transactions');
-      return response.json() as Promise<TransactionsResponse>;
-    },
+  const scrollElementRef = useRef<HTMLDivElement>(null);
+  const [scrollError, setScrollError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [formTarget, setFormTarget] = useState<Transaction | 'new' | null>(null);
+  const [transferDialogOpen, setTransferDialogOpen] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const { data: accountsData } = useQuery({
+    queryKey: queryKeys.accounts.all({ include_archived: true }),
+    queryFn: () => api.get<AccountListResponse>('/api/accounts', { include_archived: true }),
+    staleTime: 60_000,
+  });
+
+  const { data: categoriesData } = useQuery({
+    queryKey: queryKeys.categories.tree(),
+    queryFn: () => api.get<CategoryTree[]>('/api/categories'),
+    staleTime: 60_000,
+  });
+
+  const { options: categoryOptions, namesById: categoryNames } = useMemo(
+    () => flattenCategories(categoriesData ?? []),
+    [categoriesData]
+  );
+
+  const accountsById = useMemo(() => {
+    const map = new Map<string, Account>();
+    for (const account of accountsData?.accounts ?? []) {
+      map.set(account.id, account);
+    }
+    return map;
+  }, [accountsData]);
+
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    isFetching,
+  } = useInfiniteQuery({
+    queryKey: queryKeys.transactions.infinite(filters),
+    queryFn: ({ pageParam }) =>
+      api.get<TransactionListResponse>('/api/transactions', {
+        ...filters,
+        limit: PAGE_SIZE,
+        cursor: pageParam ?? undefined,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: lastPage => lastPage.next_cursor ?? null,
     staleTime: 30_000,
-    placeholderData: (previous) => previous,
   });
 
-  function formatCurrency(amount: number, currency = 'EUR'): string {
-    return new Intl.NumberFormat('es-ES', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-    }).format(amount);
-  }
+  const transactions = useMemo(() => data?.pages.flatMap(page => page.transactions) ?? [], [data]);
 
-  function formatDate(dateStr: string): string {
-    return new Date(dateStr).toLocaleDateString('es-ES', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    });
-  }
+  const createMutation = useMutation({
+    mutationFn: (payload: TransactionCreate) => api.post<Transaction>('/api/transactions', payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
+    },
+  });
 
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setFilters((prev) => ({ ...prev, search: search || undefined, page: 1 }));
-  }
+  const updateMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: TransactionUpdate }) =>
+      api.patch<Transaction>(`/api/transactions/${id}`, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
+    },
+  });
 
-  function handleFilterChange(key: keyof Filters, value: string | number | undefined) {
-    setFilters((prev) => ({ ...prev, [key]: value, page: 1 }));
-  }
+  const transferMutation = useMutation({
+    mutationFn: (payload: TransferCreate) =>
+      api.post<Transaction[]>('/api/transactions/transfer', payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
+    },
+  });
 
-  function handlePageChange(newPage: number) {
-    setFilters((prev) => ({ ...prev, page: newPage }));
-  }
+  const categoryMutation = useMutation<
+    Transaction,
+    unknown,
+    CategoryMutationVariables,
+    CategoryMutationContext
+  >({
+    mutationFn: ({ id, category_id }) =>
+      api.patch<Transaction>(`/api/transactions/${id}`, { category_id }),
+    onMutate: async ({ id, category_id }) => {
+      const queryKey = queryKeys.transactions.infinite(filters);
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<InfiniteData<TransactionListResponse>>(queryKey);
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6" aria-busy="true">
-        <div className="flex items-center justify-between">
-          <div className="h-8 w-48 bg-ink-muted/20 rounded animate-pulse" />
-          <div className="h-10 w-40 bg-ink-muted/20 rounded animate-pulse" />
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr>
-                {[1, 2, 3, 4, 5, 6].map((i) => (
-                  <th key={i} className="h-12 bg-ink-muted/20 animate-pulse" />
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {[1, 2, 3, 4, 5].map((i) => (
-                <tr key={i}>
-                  {[1, 2, 3, 4, 5, 6].map((j) => (
-                    <td key={j} className="h-16 bg-ink-muted/10 animate-pulse" />
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      queryClient.setQueryData<InfiniteData<TransactionListResponse>>(queryKey, current =>
+        replaceTransactionInPages(current, id, transaction => ({ ...transaction, category_id }))
+      );
+
+      return { previous, queryKey };
+    },
+    onError: (mutationError, _variables, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(context.queryKey, context.previous);
+      }
+      setToast({
+        variant: 'error',
+        title: 'No se pudo actualizar la categoría',
+        message: isApiError(mutationError)
+          ? getErrorMessage(mutationError)
+          : 'El cambio se ha revertido. Inténtalo de nuevo.',
+      });
+    },
+    onSuccess: updated => {
+      const queryKey = queryKeys.transactions.infinite(filters);
+      queryClient.setQueryData<InfiniteData<TransactionListResponse>>(queryKey, current =>
+        replaceTransactionInPages(current, updated.id, () => updated)
+      );
+    },
+  });
+
+  // The virtualizer intentionally returns non-memoizable functions; the React Compiler skips this component.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: transactions.length,
+    getScrollElement: () => scrollElementRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 5,
+  });
+
+  function updateFilters(updates: Record<string, string | null | undefined>) {
+    setSearchParams(
+      previous => {
+        const next = new URLSearchParams(previous);
+        for (const [key, value] of Object.entries(updates)) {
+          if (value === null || value === undefined || value === '') {
+            next.delete(key);
+          } else {
+            next.set(key, value);
+          }
+        }
+        return next;
+      },
+      { replace: true }
     );
   }
 
-  const transactions = data?.data ?? [];
-  const meta = data?.meta;
+  function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const q = String(formData.get('q') ?? '').trim();
+    updateFilters({ q: q || null });
+  }
+
+  function handleCategoryChange(value: string) {
+    updateFilters({
+      category_id: value || null,
+      ...(value ? { uncategorized: null } : {}),
+    });
+  }
+
+  function handleUncategorizedChange(checked: boolean) {
+    updateFilters({
+      uncategorized: checked ? 'true' : null,
+      ...(checked ? { category_id: null } : {}),
+    });
+  }
+
+  function clearFilters() {
+    updateFilters({
+      q: null,
+      account_id: null,
+      category_id: null,
+      from_date: null,
+      to_date: null,
+      uncategorized: null,
+    });
+  }
+
+  async function handleFormSubmit(payload: TransactionFormPayload) {
+    if (payload.id !== null) {
+      await updateMutation.mutateAsync({ id: payload.id, payload: payload.values });
+      setFormTarget(null);
+      setToast({
+        variant: 'success',
+        title: 'Transacción actualizada',
+        message: 'Los cambios se guardaron correctamente.',
+      });
+      return;
+    }
+
+    await createMutation.mutateAsync(payload.values);
+    setFormTarget(null);
+    setToast({
+      variant: 'success',
+      title: 'Transacción creada',
+      message: 'El movimiento se añadió correctamente.',
+    });
+  }
+
+  async function handleTransferSubmit(payload: TransferCreate) {
+    await transferMutation.mutateAsync(payload);
+    setTransferDialogOpen(false);
+    setToast({
+      variant: 'success',
+      title: 'Transferencia creada',
+      message: 'El traspaso entre cuentas se registró correctamente.',
+    });
+  }
+
+  function handleInlineCategoryChange(transaction: Transaction, categoryId: string | null) {
+    if (transaction.category_id === categoryId) return;
+    categoryMutation.mutate({ id: transaction.id, category_id: categoryId });
+  }
+
+  function handleListScroll(event: UIEvent<HTMLDivElement>) {
+    const element = event.currentTarget;
+    if (!hasNextPage || isFetchingNextPage) return;
+    const distanceToBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+    if (distanceToBottom < LOAD_MORE_THRESHOLD) {
+      void fetchNextPage();
+    }
+  }
+
+  async function handleLoadMore() {
+    setScrollError(null);
+    try {
+      await fetchNextPage();
+    } catch (err) {
+      setScrollError(
+        isApiError(err)
+          ? getErrorMessage(err)
+          : 'No se pudieron cargar más transacciones. Inténtalo de nuevo.'
+      );
+    }
+  }
+
+  const loadErrorMessage = isError
+    ? isApiError(error)
+      ? getErrorMessage(error)
+      : 'No se pudieron cargar las transacciones.'
+    : null;
+  const nextPageErrorMessage = isFetchNextPageError
+    ? isApiError(error)
+      ? getErrorMessage(error)
+      : 'No se pudieron cargar más transacciones.'
+    : scrollError;
+  const listViewportHeight = Math.min(transactions.length * ROW_HEIGHT, MAX_LIST_HEIGHT);
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const isLoadingMore = isFetchingNextPage;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-ink dark:text-ink-dark">Transacciones</h1>
           <p className="text-ink-muted dark:text-ink-muted-dark">
-            Gestiona tus movimientos financieros
+            Consulta y filtra tus movimientos financieros
           </p>
         </div>
-        <Link
-          to="/transactions/new"
-          className="inline-flex items-center gap-2 bg-sky text-white px-4 py-2 rounded-lg font-medium hover:bg-sky-dark focus:outline-none focus:ring-2 focus:ring-sky focus:ring-offset-2 dark:focus:ring-offset-paper-dark transition-colors"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          Nueva transacción
-        </Link>
-      </div>
-
-      {/* Filters */}
-      <form onSubmit={handleSearchSubmit} className="bg-paper-muted/50 rounded-xl p-4 border border-border dark:border-border-dark">
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-          <div className="md:col-span-2">
-            <label htmlFor="search" className="sr-only">Buscar</label>
-            <div className="relative">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-ink-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <input
-                type="search"
-                id="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar por descripción, notas..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark placeholder-ink-muted dark:placeholder-ink-muted-dark focus:outline-none focus:ring-2 focus:ring-sky focus:border-transparent"
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => setTransferDialogOpen(true)}>
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
               />
+            </svg>
+            Nueva transferencia
+          </Button>
+          <Button onClick={() => setFormTarget('new')}>
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M12 4v16m8-8H4"
+              />
+            </svg>
+            Nueva transacción
+          </Button>
+        </div>
+      </header>
+
+      <form
+        onSubmit={handleSearchSubmit}
+        className="rounded-xl border border-border bg-paper-muted/50 p-4 dark:border-border-dark dark:bg-paper-muted-dark/40"
+        aria-label="Filtros de transacciones"
+      >
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
+          <div className="md:col-span-2">
+            <label
+              htmlFor="transactions-search"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Buscar
+            </label>
+            <div className="flex gap-2">
+              <input
+                key={filters.q ?? ''}
+                id="transactions-search"
+                name="q"
+                type="search"
+                defaultValue={filters.q ?? ''}
+                placeholder="Descripción..."
+                className={fieldClassName}
+              />
+              <Button type="submit" variant="secondary">
+                Buscar
+              </Button>
             </div>
           </div>
 
           <div>
-            <label htmlFor="account_id" className="sr-only">Cuenta</label>
+            <label
+              htmlFor="account_id"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Cuenta
+            </label>
             <select
               id="account_id"
-              value={filters.account_id || ''}
-              onChange={(e) => handleFilterChange('account_id', e.target.value || undefined)}
-              className="w-full px-4 py-2.5 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky focus:border-transparent"
+              value={filters.account_id ?? ''}
+              onChange={event => updateFilters({ account_id: event.target.value || null })}
+              className={fieldClassName}
             >
               <option value="">Todas las cuentas</option>
+              {(accountsData?.accounts ?? []).map(account => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                  {account.archived_at ? ' (archivada)' : ''}
+                </option>
+              ))}
             </select>
           </div>
 
           <div>
-            <label htmlFor="category_id" className="sr-only">Categoría</label>
+            <label
+              htmlFor="category_id"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Categoría
+            </label>
             <select
               id="category_id"
-              value={filters.category_id || ''}
-              onChange={(e) => handleFilterChange('category_id', e.target.value || undefined)}
-              className="w-full px-4 py-2.5 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky focus:border-transparent"
+              value={filters.category_id ?? ''}
+              onChange={event => handleCategoryChange(event.target.value)}
+              className={fieldClassName}
             >
               <option value="">Todas las categorías</option>
+              {categoryOptions.map(option => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </div>
 
-          <div className="flex gap-2">
+          <div>
+            <label
+              htmlFor="from_date"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Desde
+            </label>
             <input
+              id="from_date"
               type="date"
-              id="date_from"
-              value={filters.date_from || ''}
-              onChange={(e) => handleFilterChange('date_from', e.target.value || undefined)}
-              className="w-full px-4 py-2.5 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky focus:border-transparent"
-            />
-            <input
-              type="date"
-              id="date_to"
-              value={filters.date_to || ''}
-              onChange={(e) => handleFilterChange('date_to', e.target.value || undefined)}
-              className="w-full px-4 py-2.5 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky focus:border-transparent"
+              value={filters.from_date ?? ''}
+              max={filters.to_date}
+              onChange={event => updateFilters({ from_date: event.target.value || null })}
+              className={fieldClassName}
             />
           </div>
+
+          <div>
+            <label
+              htmlFor="to_date"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Hasta
+            </label>
+            <input
+              id="to_date"
+              type="date"
+              value={filters.to_date ?? ''}
+              min={filters.from_date}
+              onChange={event => updateFilters({ to_date: event.target.value || null })}
+              className={fieldClassName}
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-sm text-ink dark:text-ink-dark">
+            <input
+              id="uncategorized"
+              type="checkbox"
+              checked={Boolean(filters.uncategorized)}
+              onChange={event => handleUncategorizedChange(event.target.checked)}
+              className="h-4 w-4 rounded border-border text-sky focus:ring-2 focus:ring-sky dark:border-border-dark"
+            />
+            Solo sin categorizar
+          </label>
+
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Limpiar filtros
+            </Button>
+          )}
         </div>
       </form>
 
-      {/* Table */}
-      <div className="bg-paper-muted/50 rounded-xl border border-border dark:border-border-dark overflow-hidden">
-        {isFetching && (
-          <div className="h-1 bg-sky animate-pulse" aria-hidden="true" />
-        )}
-        <div className="overflow-x-auto">
-          <table className="w-full" role="grid">
-            <thead className="bg-paper-muted/30 dark:bg-paper-dark/30">
-              <tr>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Fecha</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Descripción</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Categoría</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Cuenta</th>
-                <th className="px-4 py-3 text-right text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Importe</th>
-                <th className="px-4 py-3 text-right text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border dark:divide-border-dark">
-              {transactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-paper-muted/30 dark:hover:bg-paper-dark/30 transition-colors">
-                  <td className="px-4 py-3 text-sm text-ink dark:text-ink-dark whitespace-nowrap">
-                    {formatDate(tx.date)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <Link
-                      to={`/transactions/${tx.id}`}
-                      className="font-medium text-ink dark:text-ink-dark hover:text-sky dark:hover:text-sky-dark-mode transition-colors truncate block"
-                    >
-                      {tx.description}
-                    </Link>
-                    {tx.notes && (
-                      <p className="text-xs text-ink-muted dark:text-ink-muted-dark truncate mt-0.5">
-                        {tx.notes}
-                      </p>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    {tx.category ? (
-                      <span
-                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium"
-                        style={{
-                          backgroundColor: `${tx.category.color}20`,
-                          color: tx.category.color,
-                        }}
-                      >
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: tx.category.color }} />
-                        {tx.category.name}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-ink-muted dark:text-ink-muted-dark">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-sm text-ink dark:text-ink-dark">
-                    {tx.account.name}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono text-sm">
-                    <span className={`${tx.type === 'income' ? 'text-mint dark:text-mint-dark-mode' : tx.type === 'expense' ? 'text-coral dark:text-coral-dark-mode' : 'text-ink dark:text-ink-dark'}`}>
-                      {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}{formatCurrency(Math.abs(tx.amount))}
-                    </span>
-                    <span className={`ml-1 px-1.5 py-0.5 rounded text-xs ${tx.type === 'income' ? 'bg-mint-light text-mint' : tx.type === 'expense' ? 'bg-coral-light text-coral' : 'bg-amber-light text-amber'} dark:bg-opacity-20`}>
-                      {tx.type === 'income' ? 'Ingreso' : tx.type === 'expense' ? 'Gasto' : 'Transferencia'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Link
-                      to={`/transactions/${tx.id}`}
-                      className="text-sm text-sky hover:underline"
-                    >
-                      Ver
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-              {transactions.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-ink-muted dark:text-ink-muted-dark">
-                    <p className="mb-2">No se encontraron transacciones</p>
-                    <Link to="/transactions/new" className="text-sky hover:underline">
-                      Crear la primera transacción
-                    </Link>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+      {isLoading ? (
+        <div
+          className="overflow-hidden rounded-xl border border-border bg-paper dark:border-border-dark dark:bg-paper-dark"
+          aria-busy="true"
+        >
+          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] gap-3 border-b border-border px-4 py-3 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark">
+            <Skeleton className="h-3 w-16" />
+            <Skeleton className="h-3 w-28" />
+            <Skeleton className="h-3 w-16 justify-self-end" />
+          </div>
+          {[0, 1, 2, 3, 4].map(index => (
+            <div
+              key={index}
+              className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border px-4 last:border-b-0 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark"
+            >
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-4 w-20 justify-self-end" />
+            </div>
+          ))}
         </div>
+      ) : loadErrorMessage ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-coral bg-coral-light p-6 text-center dark:border-coral-dark-mode dark:bg-coral-dark/20"
+        >
+          <p className="text-sm text-coral-dark dark:text-coral-dark-mode">{loadErrorMessage}</p>
+          <Button variant="secondary" size="sm" className="mt-4" onClick={() => void refetch()}>
+            Reintentar
+          </Button>
+        </div>
+      ) : transactions.length === 0 ? (
+        <EmptyState
+          title="No hay transacciones"
+          description={
+            hasActiveFilters
+              ? 'No hay movimientos que coincidan con los filtros seleccionados.'
+              : 'Añade tu primera transacción para empezar a llevar el control de tus movimientos.'
+          }
+          icon={
+            <svg
+              className="h-6 w-6"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 6h16M4 12h16M4 18h10"
+              />
+            </svg>
+          }
+          action={
+            hasActiveFilters ? (
+              <Button variant="secondary" onClick={clearFilters}>
+                Limpiar filtros
+              </Button>
+            ) : (
+              <Button onClick={() => setFormTarget('new')}>Nueva transacción</Button>
+            )
+          }
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border bg-paper dark:border-border-dark dark:bg-paper-dark">
+          {isFetching && !isLoadingMore && (
+            <div className="h-1 animate-pulse bg-sky" aria-hidden="true" />
+          )}
 
-        {/* Pagination */}
-        {meta && meta.totalPages > 1 && (
-          <div className="px-4 py-3 border-t border-border dark:border-border-dark flex items-center justify-between">
-            <p className="text-sm text-ink-muted dark:text-ink-muted-dark">
-              Mostrando {((meta.page - 1) * meta.limit) + 1} - {Math.min(meta.page * meta.limit, meta.total)} de {meta.total}
-            </p>
-            <nav className="flex items-center gap-2" aria-label="Paginación">
-              <button
-                onClick={() => handlePageChange(meta.page - 1)}
-                disabled={meta.page === 1}
-                className="px-3 py-1.5 rounded-lg border border-border dark:border-border-dark text-sm text-ink dark:text-ink-dark hover:bg-paper-muted/50 dark:hover:bg-paper-dark/50 disabled:opacity-50 disabled:cursor-not-allowed"
-                aria-label="Página anterior"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                </svg>
-              </button>
-              {Array.from({ length: Math.min(meta.totalPages, 5) }, (_, i) => {
-                let pageNum: number;
-                if (meta.totalPages <= 5) {
-                  pageNum = i + 1;
-                } else if (meta.page <= 3) {
-                  pageNum = i + 1;
-                } else if (meta.page >= meta.totalPages - 2) {
-                  pageNum = meta.totalPages - 4 + i;
-                } else {
-                  pageNum = meta.page - 2 + i;
-                }
+          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border bg-paper-muted/50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:bg-paper-muted-dark/40 dark:text-ink-muted-dark">
+            <span>Fecha</span>
+            <span>Descripción</span>
+            <span className="hidden md:block">Categoría</span>
+            <span className="hidden md:block">Cuenta</span>
+            <span className="justify-self-end">Importe</span>
+            <span className="sr-only">Acciones</span>
+          </div>
+
+          <div
+            ref={scrollElementRef}
+            role="region"
+            aria-label="Lista de transacciones"
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard focusable
+            tabIndex={0}
+            onScroll={handleListScroll}
+            style={{ height: `${listViewportHeight}px` }}
+            className="overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky"
+          >
+            <div
+              role="list"
+              className="relative w-full"
+              style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+            >
+              {virtualRows.map(virtualRow => {
+                const transaction = transactions[virtualRow.index];
+                if (!transaction) return null;
+                const account = accountsById.get(transaction.account_id);
+                const accountName = account?.name ?? 'Cuenta desconocida';
+                const categoryName = transaction.category_id
+                  ? (categoryNames.get(transaction.category_id) ?? 'Categoría desconocida')
+                  : 'Sin categorizar';
+                const currency = account?.currency ?? 'EUR';
+
                 return (
-                  <button
-                    key={pageNum}
-                    onClick={() => handlePageChange(pageNum)}
-                    className={`w-8 h-8 rounded-lg text-sm font-medium ${
-                      pageNum === meta.page
-                        ? 'bg-sky text-white'
-                        : 'text-ink dark:text-ink-dark hover:bg-paper-muted/50 dark:hover:bg-paper-dark/50'
-                    }`}
-                    aria-label={`Página ${pageNum}`}
-                    aria-current={pageNum === meta.page ? 'page' : undefined}
+                  <div
+                    key={transaction.id}
+                    role="listitem"
+                    data-index={virtualRow.index}
+                    className="absolute left-0 top-0 w-full"
+                    style={{
+                      height: `${ROW_HEIGHT}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
                   >
-                    {pageNum}
-                  </button>
+                    <TransactionRow
+                      transaction={transaction}
+                      accountName={accountName}
+                      categoryName={categoryName}
+                      categoryOptions={categoryOptions}
+                      currency={currency}
+                      isCategorySaving={
+                        categoryMutation.isPending &&
+                        categoryMutation.variables?.id === transaction.id
+                      }
+                      onCategoryChange={categoryId =>
+                        handleInlineCategoryChange(transaction, categoryId)
+                      }
+                      onEdit={() => setFormTarget(transaction)}
+                    />
+                  </div>
                 );
               })}
-              <button
-                onClick={() => handlePageChange(meta.page + 1)}
-                disabled={meta.page === meta.totalPages}
-                className="px-3 py-1.5 rounded-lg border border-border dark:border-border-dark text-sm text-ink dark:text-ink-dark hover:bg-paper-muted/50 dark:hover:bg-paper-dark/50 disabled:opacity-50 disabled:cursor-not-allowed"
-                aria-label="Página siguiente"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </button>
-            </nav>
+            </div>
           </div>
-        )}
-      </div>
+
+          <div className="flex flex-col items-center gap-2 border-t border-border px-4 py-3 dark:border-border-dark">
+            {isLoadingMore && (
+              <p role="status" className="text-sm text-ink-muted dark:text-ink-muted-dark">
+                Cargando más transacciones…
+              </p>
+            )}
+
+            {nextPageErrorMessage && (
+              <p role="alert" className="text-sm text-coral dark:text-coral-dark-mode">
+                {nextPageErrorMessage}
+              </p>
+            )}
+
+            {hasNextPage && !isLoadingMore && (
+              <Button variant="secondary" size="sm" onClick={() => void handleLoadMore()}>
+                Cargar más
+              </Button>
+            )}
+
+            {!hasNextPage && (
+              <p className="text-xs text-ink-muted dark:text-ink-muted-dark">
+                Has llegado al final · {transactions.length} transacciones
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {formTarget && (
+        <TransactionFormDialog
+          key={formTarget === 'new' ? 'create' : formTarget.id}
+          transaction={formTarget === 'new' ? null : formTarget}
+          accounts={accountsData?.accounts ?? []}
+          categories={categoriesData ?? []}
+          onClose={() => setFormTarget(null)}
+          onSubmit={handleFormSubmit}
+        />
+      )}
+
+      {transferDialogOpen && (
+        <TransferFormDialog
+          accounts={accountsData?.accounts ?? []}
+          categories={categoriesData ?? []}
+          onClose={() => setTransferDialogOpen(false)}
+          onSubmit={handleTransferSubmit}
+        />
+      )}
+
+      {toast && (
+        <div className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm">
+          <Toast variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>
+            {toast.message}
+          </Toast>
+        </div>
+      )}
     </div>
   );
 }
