@@ -28,8 +28,9 @@ export const queryKeys = {
 
   /** Accounts queries */
   accounts: {
-    /** All accounts list */
-    all: () => key('accounts', 'list'),
+    /** Accounts list, optionally filtered by archive status */
+    all: (filters?: { include_archived?: boolean }) =>
+      filters ? key('accounts', 'list', filters) : key('accounts', 'list'),
     /** Single account by ID */
     detail: (id: string) => key('accounts', 'detail', id),
     /** Account balance history */
@@ -80,8 +81,12 @@ export const queryKeys = {
   /** Transfers queries */
   transfers: {
     /** All transfers list */
-    all: (filters?: { account_from?: string; account_to?: string; date_from?: string; date_to?: string }) =>
-      key('transfers', 'list', filters ?? {}),
+    all: (filters?: {
+      account_from?: string;
+      account_to?: string;
+      date_from?: string;
+      date_to?: string;
+    }) => key('transfers', 'list', filters ?? {}),
     /** Single transfer by ID */
     detail: (id: string) => key('transfers', 'detail', id),
   },
@@ -89,8 +94,11 @@ export const queryKeys = {
   /** Reports queries */
   reports: {
     /** Income vs expense report */
-    incomeExpense: (filters: { date_from: string; date_to: string; group_by?: 'day' | 'week' | 'month' | 'category' }) =>
-      key('reports', 'income-expense', filters),
+    incomeExpense: (filters: {
+      date_from: string;
+      date_to: string;
+      group_by?: 'day' | 'week' | 'month' | 'category';
+    }) => key('reports', 'income-expense', filters),
     /** Cash flow report */
     cashFlow: (filters: { date_from: string; date_to: string }) =>
       key('reports', 'cash-flow', filters),
@@ -121,9 +129,7 @@ export const queryKeys = {
  * Type helper to infer query key types from the factory.
  * Usage: type MyQueryKey = QueryKeyFrom<typeof queryKeys.transactions.all>;
  */
-export type QueryKeyFrom<T> = T extends (...args: unknown[]) => QueryKey
-  ? ReturnType<T>
-  : never;
+export type QueryKeyFrom<T> = T extends (...args: unknown[]) => QueryKey ? ReturnType<T> : never;
 
 /**
  * Helper to invalidate all queries for a module.

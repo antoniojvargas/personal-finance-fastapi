@@ -1,12 +1,14 @@
 import { http, HttpResponse, delay } from 'msw';
-import type { paths } from '../types';
 
 /**
  * MSW handlers for mocking the API in tests.
  * These mirror the backend's OpenAPI schema (paths).
  */
 
-const mockUsers = new Map<string, { id: string; email: string; display_name: string; base_currency: string; timezone: string }>();
+const mockUsers = new Map<
+  string,
+  { id: string; email: string; display_name: string; base_currency: string; timezone: string }
+>();
 
 export const handlers = [
   // Test handler to verify matching
@@ -17,7 +19,7 @@ export const handlers = [
   // Auth: magic link
   http.post('/api/auth/magic-link', async ({ request }) => {
     await delay(100);
-    const body = await request.json() as { email: string };
+    const body = (await request.json()) as { email: string };
     const email = body.email.toLowerCase();
 
     if (!mockUsers.has(email)) {
@@ -36,7 +38,7 @@ export const handlers = [
   // Auth: verify magic link
   http.post('/api/auth/verify', async ({ request }) => {
     await delay(100);
-    const body = await request.json() as { token: string };
+    await request.json();
 
     // In real app, token would be validated. For tests, accept any token.
     const user = Array.from(mockUsers.values())[0];
@@ -87,7 +89,7 @@ export const handlers = [
   }),
 
   // Auth: logout
-  http.post('/api/auth/logout', async ({ request }) => {
+  http.post('/api/auth/logout', async () => {
     await delay(50);
     const headers = new Headers();
     headers.append('Set-Cookie', 'session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
@@ -95,7 +97,7 @@ export const handlers = [
   }),
 
   // Auth: logout all
-  http.post('/api/auth/logout-all', async ({ request }) => {
+  http.post('/api/auth/logout-all', async () => {
     await delay(50);
     const headers = new Headers();
     headers.append('Set-Cookie', 'session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
@@ -105,10 +107,31 @@ export const handlers = [
   // Accounts: list
   http.get('/api/accounts', async ({ request }) => {
     await delay(50);
+    const url = new URL(request.url);
+    const includeArchived = url.searchParams.get('include_archived') === 'true';
+    const now = new Date().toISOString();
+    const active = {
+      id: '1',
+      user_id: 'user-1',
+      name: 'Checking',
+      type: 'checking',
+      currency: 'EUR',
+      opening_balance_minor: 100000,
+      current_balance_minor: 100000,
+      archived_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    const archived = {
+      ...active,
+      id: '2',
+      name: 'Old savings',
+      type: 'savings',
+      archived_at: now,
+    };
+
     return HttpResponse.json({
-      accounts: [
-        { id: '1', name: 'Checking', type: 'checking', currency: 'EUR', opening_balance_minor: 100000, archived_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-      ],
+      accounts: includeArchived ? [active, archived] : [active],
       next_cursor: null,
     });
   }),
@@ -116,39 +139,66 @@ export const handlers = [
   // Accounts: create
   http.post('/api/accounts', async ({ request }) => {
     await delay(100);
-    const body = await request.json() as { name: string; type: string; currency: string; opening_balance_minor: number };
-    return HttpResponse.json({
-      id: crypto.randomUUID(),
-      ...body,
-      archived_at: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { status: 201 });
+    const body = (await request.json()) as {
+      name: string;
+      type: string;
+      currency: string;
+      opening_balance_minor: number;
+    };
+    const now = new Date().toISOString();
+    return HttpResponse.json(
+      {
+        id: crypto.randomUUID(),
+        user_id: 'user-1',
+        ...body,
+        current_balance_minor: body.opening_balance_minor,
+        archived_at: null,
+        created_at: now,
+        updated_at: now,
+      },
+      { status: 201 }
+    );
   }),
 
   // Accounts: get
   http.get('/api/accounts/:account_id', async ({ params }) => {
     await delay(50);
+    const now = new Date().toISOString();
     return HttpResponse.json({
       id: params.account_id,
+      user_id: 'user-1',
       name: 'Checking',
       type: 'checking',
       currency: 'EUR',
       opening_balance_minor: 100000,
+      current_balance_minor: 100000,
       archived_at: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     });
   }),
 
   // Accounts: update
   http.patch('/api/accounts/:account_id', async ({ params, request }) => {
     await delay(100);
-    const body = await request.json();
+    const body = (await request.json()) as {
+      name?: string;
+      type?: string;
+      currency?: string;
+      opening_balance_minor?: number;
+    };
+    const now = new Date().toISOString();
     return HttpResponse.json({
       id: params.account_id,
-      ...body,
-      updated_at: new Date().toISOString(),
+      user_id: 'user-1',
+      name: body.name ?? 'Checking',
+      type: body.type ?? 'checking',
+      currency: body.currency ?? 'EUR',
+      opening_balance_minor: body.opening_balance_minor ?? 100000,
+      current_balance_minor: body.opening_balance_minor ?? 100000,
+      archived_at: null,
+      created_at: now,
+      updated_at: now,
     });
   }),
 
@@ -159,18 +209,9 @@ export const handlers = [
   }),
 
   // Accounts: archive
-  http.patch('/api/accounts/:account_id/archive', async ({ params }) => {
+  http.patch('/api/accounts/:account_id/archive', async () => {
     await delay(100);
-    return HttpResponse.json({
-      id: params.account_id,
-      name: 'Checking',
-      type: 'checking',
-      currency: 'EUR',
-      opening_balance_minor: 100000,
-      archived_at: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    });
+    return new HttpResponse(null, { status: 204 });
   }),
 
   // Categories: list
@@ -178,8 +219,22 @@ export const handlers = [
     await delay(50);
     return HttpResponse.json({
       categories: [
-        { id: '1', name: 'Food', kind: 'expense', parent_id: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-        { id: '2', name: 'Salary', kind: 'income', parent_id: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+        {
+          id: '1',
+          name: 'Food',
+          kind: 'expense',
+          parent_id: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        {
+          id: '2',
+          name: 'Salary',
+          kind: 'income',
+          parent_id: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
       ],
       next_cursor: null,
     });
@@ -213,17 +268,20 @@ export const handlers = [
   // Transactions: create
   http.post('/api/transactions', async ({ request }) => {
     await delay(100);
-    const body = await request.json();
-    return HttpResponse.json({
-      id: crypto.randomUUID(),
-      user_id: 'user-1',
-      ...body,
-      transfer_id: null,
-      import_hash: null,
-      notes: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { status: 201 });
+    const body = (await request.json()) as Record<string, unknown>;
+    return HttpResponse.json(
+      {
+        id: crypto.randomUUID(),
+        user_id: 'user-1',
+        ...body,
+        transfer_id: null,
+        import_hash: null,
+        notes: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      { status: 201 }
+    );
   }),
 
   // Transactions: get
@@ -256,8 +314,22 @@ export const handlers = [
           description: 'Transfer to savings',
           category_id: null,
           notes: null,
-          from_transaction: { id: '1', account_id: '1', account_name: 'Checking', account_currency: 'EUR', amount_minor: -50000, booked_on: new Date().toISOString().split('T')[0] },
-          to_transaction: { id: '2', account_id: '2', account_name: 'Savings', account_currency: 'EUR', amount_minor: 50000, booked_on: new Date().toISOString().split('T')[0] },
+          from_transaction: {
+            id: '1',
+            account_id: '1',
+            account_name: 'Checking',
+            account_currency: 'EUR',
+            amount_minor: -50000,
+            booked_on: new Date().toISOString().split('T')[0],
+          },
+          to_transaction: {
+            id: '2',
+            account_id: '2',
+            account_name: 'Savings',
+            account_currency: 'EUR',
+            amount_minor: 50000,
+            booked_on: new Date().toISOString().split('T')[0],
+          },
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         },
@@ -277,7 +349,10 @@ export const handlers = [
     await delay(100);
     return HttpResponse.json({
       headers: ['Fecha', 'Concepto', 'Importe'],
-      rows: [['2024-01-15', 'Salario', '1500.00'], ['2024-01-16', 'Supermercado', '-50.25']],
+      rows: [
+        ['2024-01-15', 'Salario', '1500.00'],
+        ['2024-01-16', 'Supermercado', '-50.25'],
+      ],
       suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
     });
   }),
