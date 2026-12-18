@@ -314,6 +314,46 @@ export const handlers = [
     });
   }),
 
+  // Transactions: create transfer
+  http.post('/api/transactions/transfer', async ({ request }) => {
+    await delay(100);
+    const body = (await request.json()) as Record<string, unknown>;
+    const now = new Date().toISOString();
+    const transferId = crypto.randomUUID();
+    const bookedOn =
+      typeof body.booked_on === 'string' ? body.booked_on : new Date().toISOString().split('T')[0];
+    const base = {
+      user_id: 'user-1',
+      booked_on: bookedOn,
+      description: body.description ?? 'Transferencia',
+      category_id: body.category_id ?? null,
+      import_hash: null,
+      notes: body.notes ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+
+    return HttpResponse.json(
+      [
+        {
+          ...base,
+          id: crypto.randomUUID(),
+          account_id: body.from_account_id ?? '1',
+          amount_minor: body.from_amount_minor ?? 0,
+          transfer_id: transferId,
+        },
+        {
+          ...base,
+          id: crypto.randomUUID(),
+          account_id: body.to_account_id ?? '2',
+          amount_minor: body.to_amount_minor ?? 0,
+          transfer_id: transferId,
+        },
+      ],
+      { status: 201 }
+    );
+  }),
+
   // Transactions: get
   http.get('/api/transactions/:txn_id', async ({ params }) => {
     await delay(50);

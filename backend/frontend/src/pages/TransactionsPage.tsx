@@ -32,6 +32,8 @@ import { cn } from '../lib/cn';
 type Transaction = components['schemas']['TransactionOut'];
 type TransactionCreate = components['schemas']['TransactionCreate'];
 type TransactionUpdate = components['schemas']['TransactionUpdate'];
+type TransferCreate =
+  components['schemas']['finance__modules__transactions__router__TransferCreate'];
 type TransactionListResponse = components['schemas']['TransactionListResponse'];
 type Account = components['schemas']['AccountOut'];
 type AccountListResponse = components['schemas']['AccountListResponse'];
@@ -80,6 +82,42 @@ type TransactionFormValues = z.infer<typeof transactionFormSchema>;
 type TransactionFormPayload =
   { id: null; values: TransactionCreate } | { id: string; values: TransactionUpdate };
 
+const transferFormSchema = z
+  .object({
+    from_account_id: z.string().min(1, 'Selecciona la cuenta origen'),
+    to_account_id: z.string().min(1, 'Selecciona la cuenta destino'),
+    booked_on: z.string().min(1, 'La fecha es obligatoria'),
+    from_amount_minor: z.number().int('El importe debe ser un número válido').nullable(),
+    to_amount_minor: z.number().int('El importe debe ser un número válido').nullable(),
+    description: z
+      .string()
+      .trim()
+      .min(1, 'La descripción es obligatoria')
+      .max(500, 'La descripción no puede superar los 500 caracteres'),
+    category_id: z.string().nullable(),
+    notes: z.string().max(2000, 'Las notas no pueden superar los 2000 caracteres').nullable(),
+  })
+  .refine(values => values.from_amount_minor !== null && values.from_amount_minor > 0, {
+    message: 'El importe debe ser mayor que cero',
+    path: ['from_amount_minor'],
+  })
+  .refine(values => values.to_amount_minor === null || values.to_amount_minor > 0, {
+    message: 'El importe recibido debe ser mayor que cero',
+    path: ['to_amount_minor'],
+  })
+  .refine(
+    values =>
+      !values.from_account_id ||
+      !values.to_account_id ||
+      values.from_account_id !== values.to_account_id,
+    {
+      message: 'La cuenta destino debe ser diferente a la cuenta origen',
+      path: ['to_account_id'],
+    }
+  );
+
+type TransferFormValues = z.infer<typeof transferFormSchema>;
+
 interface CategoryMutationVariables {
   id: string;
   category_id: string | null;
@@ -110,6 +148,22 @@ function getTransactionFormDefaults(
     description: transaction?.description ?? '',
     category_id: transaction?.category_id ?? null,
     notes: transaction?.notes ?? '',
+  };
+}
+
+function getTransferFormDefaults(accounts: Account[]): TransferFormValues {
+  const activeAccounts = accounts.filter(account => account.archived_at === null);
+  const availableAccounts = activeAccounts.length > 0 ? activeAccounts : accounts;
+
+  return {
+    from_account_id: availableAccounts[0]?.id ?? '',
+    to_account_id: availableAccounts[1]?.id ?? '',
+    booked_on: todayIsoDate(),
+    from_amount_minor: null,
+    to_amount_minor: null,
+    description: '',
+    category_id: null,
+    notes: '',
   };
 }
 
@@ -575,6 +629,321 @@ function TransactionFormDialog({
   );
 }
 
+interface TransferFormDialogProps {
+  accounts: Account[];
+  categories: CategoryTree[];
+  onClose: () => void;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
+  onSubmit: (payload: TransferCreate) => Promise<void>;
+}
+
+function TransferFormDialog({ accounts, categories, onClose, onSubmit }: TransferFormDialogProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    control,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<TransferFormValues>({
+    resolver: zodResolver(transferFormSchema),
+    defaultValues: getTransferFormDefaults(accounts),
+  });
+
+  const fromAccountId = useWatch({ control, name: 'from_account_id' }) ?? '';
+  const toAccountId = useWatch({ control, name: 'to_account_id' }) ?? '';
+  const fromAccount = accounts.find(account => account.id === fromAccountId);
+  const toAccount = accounts.find(account => account.id === toAccountId);
+  const fromCurrency = fromAccount?.currency ?? 'EUR';
+  const toCurrency = toAccount?.currency ?? 'EUR';
+  const currenciesDiffer = Boolean(
+    fromAccount && toAccount && fromAccount.currency !== toAccount.currency
+  );
+
+  async function handleFormSubmit(values: TransferFormValues) {
+    setSubmitError(null);
+    const fromAmount = values.from_amount_minor ?? 0;
+    const toAmount = currenciesDiffer ? values.to_amount_minor : fromAmount;
+
+    if (currenciesDiffer && (toAmount === null || toAmount <= 0)) {
+      setError('to_amount_minor', {
+        type: 'manual',
+        message:
+          toAmount === null
+            ? 'El importe recibido es obligatorio'
+            : 'El importe recibido debe ser mayor que cero',
+      });
+      return;
+    }
+
+    const notes = values.notes?.trim() ? values.notes.trim() : null;
+
+    try {
+      await onSubmit({
+        from_account_id: values.from_account_id,
+        to_account_id: values.to_account_id,
+        booked_on: values.booked_on,
+        from_amount_minor: -fromAmount,
+        to_amount_minor: toAmount ?? fromAmount,
+        description: values.description.trim(),
+        category_id: values.category_id,
+        notes,
+      });
+    } catch (err) {
+      setSubmitError(
+        isApiError(err)
+          ? getErrorMessage(err)
+          : 'No se pudo crear la transferencia. Inténtalo de nuevo.'
+      );
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Nueva transferencia"
+      description="Mueve dinero entre dos de tus cuentas."
+    >
+      <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4" noValidate>
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-coral bg-coral-light p-3 text-sm text-coral-dark dark:border-coral-dark-mode dark:bg-coral-dark/20 dark:text-coral-dark-mode"
+          >
+            {submitError}
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="transfer-from-account"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Cuenta origen
+            </label>
+            <select
+              id="transfer-from-account"
+              aria-invalid={errors.from_account_id ? 'true' : undefined}
+              aria-describedby={errors.from_account_id ? 'transfer-from-account-error' : undefined}
+              {...register('from_account_id')}
+              className={getFieldClassName(Boolean(errors.from_account_id))}
+            >
+              <option value="">Selecciona una cuenta</option>
+              {accounts.map(account => (
+                <option key={account.id} value={account.id}>
+                  {account.name} ({account.currency}){account.archived_at ? ' · archivada' : ''}
+                </option>
+              ))}
+            </select>
+            {errors.from_account_id?.message && (
+              <p
+                id="transfer-from-account-error"
+                role="alert"
+                className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+              >
+                {errors.from_account_id.message}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="transfer-to-account"
+              className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+            >
+              Cuenta destino
+            </label>
+            <select
+              id="transfer-to-account"
+              aria-invalid={errors.to_account_id ? 'true' : undefined}
+              aria-describedby={errors.to_account_id ? 'transfer-to-account-error' : undefined}
+              {...register('to_account_id')}
+              className={getFieldClassName(Boolean(errors.to_account_id))}
+            >
+              <option value="">Selecciona una cuenta</option>
+              {accounts.map(account => (
+                <option key={account.id} value={account.id}>
+                  {account.name} ({account.currency}){account.archived_at ? ' · archivada' : ''}
+                </option>
+              ))}
+            </select>
+            {errors.to_account_id?.message && (
+              <p
+                id="transfer-to-account-error"
+                role="alert"
+                className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+              >
+                {errors.to_account_id.message}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="transfer-booked-on"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Fecha
+          </label>
+          <input
+            id="transfer-booked-on"
+            type="date"
+            aria-invalid={errors.booked_on ? 'true' : undefined}
+            aria-describedby={errors.booked_on ? 'transfer-booked-on-error' : undefined}
+            {...register('booked_on')}
+            className={getFieldClassName(Boolean(errors.booked_on))}
+          />
+          {errors.booked_on?.message && (
+            <p
+              id="transfer-booked-on-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.booked_on.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Controller
+            control={control}
+            name="from_amount_minor"
+            render={({ field, fieldState }) => (
+              <MoneyInput
+                id="transfer-from-amount"
+                name={field.name}
+                ref={field.ref}
+                valueMinor={field.value}
+                onChangeMinor={field.onChange}
+                onBlur={field.onBlur}
+                currency={fromCurrency}
+                label={`Importe a transferir (${fromCurrency})`}
+                hint="Introduce un importe positivo."
+                allowNegative={false}
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+
+          {currenciesDiffer && (
+            <Controller
+              control={control}
+              name="to_amount_minor"
+              render={({ field, fieldState }) => (
+                <MoneyInput
+                  id="transfer-to-amount"
+                  name={field.name}
+                  ref={field.ref}
+                  valueMinor={field.value}
+                  onChangeMinor={field.onChange}
+                  onBlur={field.onBlur}
+                  currency={toCurrency}
+                  label={`Importe recibido (${toCurrency})`}
+                  hint={`Cantidad que llegará a la cuenta destino en ${toCurrency}.`}
+                  allowNegative={false}
+                  error={fieldState.error?.message}
+                />
+              )}
+            />
+          )}
+        </div>
+
+        {fromAccount && toAccount && !currenciesDiffer && (
+          <p className="text-xs text-ink-muted dark:text-ink-muted-dark">
+            Ambas cuentas usan {fromCurrency}; se usará el mismo importe en la cuenta destino.
+          </p>
+        )}
+
+        <div>
+          <label
+            htmlFor="transfer-description"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Descripción
+          </label>
+          <input
+            id="transfer-description"
+            type="text"
+            autoComplete="off"
+            placeholder="Ahorro mensual"
+            aria-invalid={errors.description ? 'true' : undefined}
+            aria-describedby={errors.description ? 'transfer-description-error' : undefined}
+            {...register('description')}
+            className={getFieldClassName(Boolean(errors.description))}
+          />
+          {errors.description?.message && (
+            <p
+              id="transfer-description-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.description.message}
+            </p>
+          )}
+        </div>
+
+        <Controller
+          control={control}
+          name="category_id"
+          render={({ field, fieldState }) => (
+            <CategorySelect
+              categories={categories}
+              value={field.value}
+              onChange={field.onChange}
+              name={field.name}
+              onBlur={field.onBlur}
+              label="Categoría"
+              placeholder="Sin categorizar"
+              allowClear
+              error={fieldState.error?.message}
+            />
+          )}
+        />
+
+        <div>
+          <label
+            htmlFor="transfer-notes"
+            className="mb-1 block text-sm font-medium text-ink dark:text-ink-dark"
+          >
+            Notas
+          </label>
+          <textarea
+            id="transfer-notes"
+            rows={2}
+            placeholder="Información adicional (opcional)"
+            aria-invalid={errors.notes ? 'true' : undefined}
+            aria-describedby={errors.notes ? 'transfer-notes-error' : undefined}
+            {...register('notes')}
+            className={getFieldClassName(Boolean(errors.notes))}
+          />
+          {errors.notes?.message && (
+            <p
+              id="transfer-notes-error"
+              role="alert"
+              className="mt-1 text-sm text-coral dark:text-coral-dark-mode"
+            >
+              {errors.notes.message}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+            Cancelar
+          </Button>
+          <Button type="submit" isLoading={isSubmitting}>
+            Crear transferencia
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 /**
  * Transactions Page - Cursor-based infinite list with virtualized rows and
  * filters synchronized to the URL query string.
@@ -592,6 +961,7 @@ export default function TransactionsPage() {
   const [scrollError, setScrollError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const [formTarget, setFormTarget] = useState<Transaction | 'new' | null>(null);
+  const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const { data: accountsData } = useQuery({
@@ -656,6 +1026,15 @@ export default function TransactionsPage() {
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: TransactionUpdate }) =>
       api.patch<Transaction>(`/api/transactions/${id}`, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
+    },
+  });
+
+  const transferMutation = useMutation({
+    mutationFn: (payload: TransferCreate) =>
+      api.post<Transaction[]>('/api/transactions/transfer', payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
@@ -780,6 +1159,16 @@ export default function TransactionsPage() {
     });
   }
 
+  async function handleTransferSubmit(payload: TransferCreate) {
+    await transferMutation.mutateAsync(payload);
+    setTransferDialogOpen(false);
+    setToast({
+      variant: 'success',
+      title: 'Transferencia creada',
+      message: 'El traspaso entre cuentas se registró correctamente.',
+    });
+  }
+
   function handleInlineCategoryChange(transaction: Transaction, categoryId: string | null) {
     if (transaction.category_id === categoryId) return;
     categoryMutation.mutate({ id: transaction.id, category_id: categoryId });
@@ -830,18 +1219,42 @@ export default function TransactionsPage() {
             Consulta y filtra tus movimientos financieros
           </p>
         </div>
-        <Button onClick={() => setFormTarget('new')}>
-          <svg
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          Nueva transacción
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => setTransferDialogOpen(true)}>
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
+              />
+            </svg>
+            Nueva transferencia
+          </Button>
+          <Button onClick={() => setFormTarget('new')}>
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M12 4v16m8-8H4"
+              />
+            </svg>
+            Nueva transacción
+          </Button>
+        </div>
       </header>
 
       <form
@@ -1146,6 +1559,15 @@ export default function TransactionsPage() {
           categories={categoriesData ?? []}
           onClose={() => setFormTarget(null)}
           onSubmit={handleFormSubmit}
+        />
+      )}
+
+      {transferDialogOpen && (
+        <TransferFormDialog
+          accounts={accountsData?.accounts ?? []}
+          categories={categoriesData ?? []}
+          onClose={() => setTransferDialogOpen(false)}
+          onSubmit={handleTransferSubmit}
         />
       )}
 

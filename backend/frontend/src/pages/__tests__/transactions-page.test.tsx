@@ -383,6 +383,112 @@ describe('TransactionsPage', () => {
     });
   });
 
+  it('asks for the destination amount only when transfer currencies differ', async () => {
+    const transferBodies: Array<Record<string, unknown>> = [];
+    const eurAccount = makeAccount({ id: 'acc-1', name: 'Cuenta nómina', currency: 'EUR' });
+    const usdAccount = makeAccount({ id: 'acc-2', name: 'Cuenta USD', currency: 'USD' });
+    const eurSavings = makeAccount({ id: 'acc-3', name: 'Ahorro EUR', currency: 'EUR' });
+
+    server.use(
+      http.get('http://localhost/api/accounts', () =>
+        HttpResponse.json({
+          accounts: [eurAccount, usdAccount, eurSavings],
+          next_cursor: null,
+        })
+      ),
+      http.get('http://localhost/api/categories', () => HttpResponse.json([makeCategory()])),
+      http.get('http://localhost/api/transactions', () =>
+        HttpResponse.json({ transactions: [makeTransaction()], next_cursor: null })
+      ),
+      http.post('http://localhost/api/transactions/transfer', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        transferBodies.push(body);
+        return HttpResponse.json(
+          [
+            makeTransaction({
+              id: 'tx-from',
+              account_id: String(body.from_account_id),
+              amount_minor: Number(body.from_amount_minor),
+              transfer_id: 'transfer-1',
+            }),
+            makeTransaction({
+              id: 'tx-to',
+              account_id: String(body.to_account_id),
+              amount_minor: Number(body.to_amount_minor),
+              transfer_id: 'transfer-1',
+            }),
+          ],
+          { status: 201 }
+        );
+      })
+    );
+
+    const { container } = renderRouter('/transactions');
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('Compra semanal');
+    });
+
+    await click(findButton(container, 'Nueva transferencia')!);
+    let dialog = container.querySelector('dialog[open]')!;
+    expect(dialog.querySelector('#transfer-from-account')).toHaveProperty('value', 'acc-1');
+    expect(dialog.querySelector('#transfer-to-account')).toHaveProperty('value', 'acc-2');
+    expect(dialog.querySelector('#transfer-to-amount')).not.toBeNull();
+
+    setSelectValue(dialog.querySelector<HTMLSelectElement>('#transfer-to-account')!, 'acc-3');
+    await waitFor(() => {
+      expect(dialog.querySelector('#transfer-to-amount')).toBeNull();
+    });
+
+    setSelectValue(dialog.querySelector<HTMLSelectElement>('#transfer-to-account')!, 'acc-2');
+    await waitFor(() => {
+      expect(dialog.querySelector('#transfer-to-amount')).not.toBeNull();
+    });
+
+    setInputValue(dialog.querySelector<HTMLInputElement>('#transfer-from-amount')!, '100');
+    setInputValue(dialog.querySelector<HTMLInputElement>('#transfer-to-amount')!, '120');
+    setInputValue(dialog.querySelector<HTMLInputElement>('#transfer-description')!, 'Ahorro');
+    await submitForm(dialog.querySelector('form')!);
+
+    await waitFor(() => {
+      expect(transferBodies).toHaveLength(1);
+    });
+    expect(transferBodies[0]).toMatchObject({
+      from_account_id: 'acc-1',
+      to_account_id: 'acc-2',
+      from_amount_minor: -10000,
+      to_amount_minor: 12000,
+      description: 'Ahorro',
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Transferencia creada');
+    });
+
+    await click(findButton(container, 'Nueva transferencia')!);
+    dialog = container.querySelector('dialog[open]')!;
+    setSelectValue(dialog.querySelector<HTMLSelectElement>('#transfer-to-account')!, 'acc-3');
+    await waitFor(() => {
+      expect(dialog.querySelector('#transfer-to-amount')).toBeNull();
+    });
+    setInputValue(dialog.querySelector<HTMLInputElement>('#transfer-from-amount')!, '50');
+    setInputValue(
+      dialog.querySelector<HTMLInputElement>('#transfer-description')!,
+      'Ahorro mensual'
+    );
+    await submitForm(dialog.querySelector('form')!);
+
+    await waitFor(() => {
+      expect(transferBodies).toHaveLength(2);
+    });
+    expect(transferBodies[1]).toMatchObject({
+      from_account_id: 'acc-1',
+      to_account_id: 'acc-3',
+      from_amount_minor: -5000,
+      to_amount_minor: 5000,
+      description: 'Ahorro mensual',
+    });
+  });
+
   it('virtualizes the list and loads the next cursor page on scroll', async () => {
     const cursors: Array<string | null> = [];
     const firstPage = Array.from({ length: 25 }, (_, index) =>
