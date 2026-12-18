@@ -18,6 +18,8 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.8",
+    "@tanstack/react-query-devtools": "^5.108.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
