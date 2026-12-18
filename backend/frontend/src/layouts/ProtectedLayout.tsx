@@ -1,14 +1,7 @@
-import { Outlet, NavLink, useLoaderData, useNavigate } from 'react-router';
-import { useEffect, useState } from 'react';
-import { api } from '../api/client';
-import { queryClient } from '../api/queryClient';
-import { queryKeys } from '../api/keys';
-
-interface User {
-  id: string;
-  email: string;
-  name: string;
-}
+import { Outlet, NavLink } from 'react-router';
+import { useState } from 'react';
+import { useMe } from '../hooks/useMe';
+import { useLogout } from '../hooks/useLogout';
 
 /**
  * Protected Layout - Authenticated app shell with sidebar navigation.
@@ -19,8 +12,8 @@ interface User {
  * - Responsive mobile menu
  */
 export default function ProtectedLayout() {
-  const user = useLoaderData() as User;
-  const navigate = useNavigate();
+  const { data: user } = useMe();
+  const logout = useLogout();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
@@ -33,15 +26,9 @@ export default function ProtectedLayout() {
     { path: '/reports', label: 'Reportes', icon: '📊' },
   ];
 
-  async function handleLogout() {
-    try {
-      await api.post('/api/auth/logout');
-      queryClient.clear();
-      navigate('/login');
-    } catch {
-      queryClient.clear();
-      navigate('/login');
-    }
+  // The loader primes the cache with ensureQueryData, so user is available here.
+  if (!user) {
+    return null;
   }
 
   return (
@@ -65,15 +52,15 @@ export default function ProtectedLayout() {
         <div className="flex flex-col h-full p-4">
           {/* Logo/Brand */}
           <div className="flex items-center gap-2 px-2 py-4 mb-6 border-b border-border dark:border-border-dark">
-            <span className="text-2xl" aria-hidden="true">💰</span>
-            <span className="text-xl font-semibold text-ink dark:text-ink-dark">
-              Finance
+            <span className="text-2xl" aria-hidden="true">
+              💰
             </span>
+            <span className="text-xl font-semibold text-ink dark:text-ink-dark">Finance</span>
           </div>
 
           {/* Navigation links */}
           <nav className="flex-1 space-y-1" aria-label="Menú principal">
-            {navigation.map((item) => (
+            {navigation.map(item => (
               <NavLink
                 key={item.path}
                 to={item.path}
@@ -97,12 +84,12 @@ export default function ProtectedLayout() {
             <div className="flex items-center gap-3 px-2 py-2">
               <div className="w-8 h-8 rounded-full bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
                 <span className="text-sky dark:text-sky-dark-mode font-medium text-sm">
-                  {user.name?.charAt(0).toUpperCase() ?? 'U'}
+                  {user.display_name.charAt(0).toUpperCase() || 'U'}
                 </span>
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-ink dark:text-ink-dark truncate">
-                  {user.name}
+                  {user.display_name}
                 </p>
                 <p className="text-xs text-ink-muted dark:text-ink-muted-dark truncate">
                   {user.email}
@@ -126,7 +113,12 @@ export default function ProtectedLayout() {
               aria-expanded={sidebarOpen}
             >
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M4 6h16M4 12h16M4 18h16"
+                />
               </svg>
             </button>
 
@@ -143,14 +135,24 @@ export default function ProtectedLayout() {
               >
                 <div className="w-8 h-8 rounded-full bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
                   <span className="text-sky dark:text-sky-dark-mode font-medium text-sm">
-                    {user.name?.charAt(0).toUpperCase() ?? 'U'}
+                    {user.display_name.charAt(0).toUpperCase() || 'U'}
                   </span>
                 </div>
                 <span className="hidden sm:block text-sm font-medium text-ink dark:text-ink-dark">
-                  {user.name}
+                  {user.display_name}
                 </span>
-                <svg className="w-4 h-4 text-ink-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                <svg
+                  className="w-4 h-4 text-ink-muted"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M19 9l-7 7-7-7"
+                  />
                 </svg>
               </button>
 
@@ -163,13 +165,29 @@ export default function ProtectedLayout() {
                   />
                   <div className="absolute right-0 mt-2 w-48 bg-paper dark:bg-paper-dark rounded-lg shadow-lg border border-border dark:border-border-dark py-1 z-50">
                     <button
-                      onClick={handleLogout}
-                      className="w-full flex items-center gap-2 px-4 py-2 text-sm text-coral dark:text-coral-dark-mode hover:bg-paper-muted/50 dark:hover:bg-paper-dark/50"
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        logout.mutate();
+                      }}
+                      disabled={logout.isPending}
+                      className="w-full flex items-center gap-2 px-4 py-2 text-sm text-coral dark:text-coral-dark-mode hover:bg-paper-muted/50 dark:hover:bg-paper-dark/50 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                        />
                       </svg>
-                      Cerrar sesión
+                      {logout.isPending ? 'Cerrando sesión...' : 'Cerrar sesión'}
                     </button>
                   </div>
                 </>
