@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import secrets
 import tempfile
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Set test environment BEFORE any other imports
@@ -26,6 +29,7 @@ import pytest_asyncio
 from alembic.config import Config as AlembicConfig
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from polyfactory.factories.sqlalchemy_factory import SQLAlchemyFactory
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -42,12 +46,12 @@ from finance.core.sessions import SessionManager, set_session_manager
 from finance.db.base import Base
 
 # Import all models to register them with Base.metadata
-from finance.modules.accounts import models as accounts_models  # noqa: F401
-from finance.modules.auth import models as auth_models  # noqa: F401
-from finance.modules.budgets import models as budgets_models  # noqa: F401
-from finance.modules.categories import models as categories_models  # noqa: F401
-from finance.modules.imports import models as imports_models  # noqa: F401
-from finance.modules.transactions import models as transactions_models  # noqa: F401
+from finance.modules.accounts import models as accounts_models
+from finance.modules.auth import models as auth_models
+from finance.modules.budgets import models as budgets_models
+from finance.modules.categories import models as categories_models
+from finance.modules.imports import models as imports_models
+from finance.modules.transactions import models as transactions_models
 
 
 def _get_docker_compose_urls() -> tuple[str | None, str | None]:
@@ -303,10 +307,376 @@ async def test_app(
 
 @pytest_asyncio.fixture
 async def async_client(test_app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
-    """Create async test client with overridden dependencies."""
+    """Create async test client with overridden dependencies (no session)."""
     transport = ASGITransport(app=test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
+
+
+# Alias for backwards compatibility
+client = async_client
+
+
+@pytest_asyncio.fixture
+async def auth_client(
+    test_app: FastAPI,
+    session_manager: SessionManager,
+    redis_url: str,
+    email: str = "test@example.com",
+) -> AsyncGenerator[AsyncClient, None]:
+    """Create authenticated async test client with session created directly in Redis.
+
+    This fixture creates a user (if not exists) and a valid session in Redis,
+    then returns an AsyncClient with the session cookie set.
+    """
+    import redis.asyncio as redis
+    from sqlalchemy import select
+
+    # Create a session factory for this test
+    from finance.db.engine import get_session_factory
+    session_factory = get_session_factory()
+
+    async with session_factory() as session:
+        # Check if user exists
+        from finance.modules.auth.models import User
+        stmt = select(User).where(User.email == email)
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+
+        if user is None:
+            # Create new user
+            user = User(
+                email=email,
+                display_name=email.split("@", maxsplit=1)[0].capitalize(),
+                base_currency="EUR",
+                timezone="Europe/Madrid",
+            )
+            session.add(user)
+            await session.flush()
+
+        # Create session in Redis directly
+        redis_client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
+        session_id = secrets.token_urlsafe(32)
+        session_hash = hashlib.sha256(session_id.encode()).hexdigest()
+
+        settings = session_manager.settings
+        ttl_seconds = settings.session_ttl_days * 24 * 60 * 60
+        expires_at = datetime.now(UTC).timestamp() + ttl_seconds
+
+        await redis_client.hset(
+            f"session:{session_hash}",
+            mapping={
+                "user_id": str(user.id),
+                "created_at": datetime.now(UTC).isoformat(),
+                "expires_at": str(expires_at),
+            },
+        )
+        await redis_client.expire(f"session:{session_hash}", ttl_seconds)
+        await redis_client.aclose()
+
+        # Create test client with session cookie
+        transport = ASGITransport(app=test_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            client.cookies.set("session", session_id)
+            yield client
+
+
+def _auth_client_factory(
+    test_app: FastAPI,
+    session_manager: SessionManager,
+    redis_url: str,
+) -> Callable[[str], Awaitable[AsyncClient]]:
+    """Factory to create auth_client with custom email."""
+    async def _make_client(email: str = "test@example.com") -> AsyncClient:
+        import redis.asyncio as redis
+        from sqlalchemy import select
+
+        from finance.db.engine import get_session_factory
+        session_factory = get_session_factory()
+
+        async with session_factory() as session:
+            from finance.modules.auth.models import User
+            stmt = select(User).where(User.email == email)
+            result = await session.execute(stmt)
+            user = result.scalar_one_or_none()
+
+            if user is None:
+                user = User(
+                    email=email,
+                    display_name=email.split("@", maxsplit=1)[0].capitalize(),
+                    base_currency="EUR",
+                    timezone="Europe/Madrid",
+                )
+                session.add(user)
+                await session.flush()
+
+            redis_client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
+            session_id = secrets.token_urlsafe(32)
+            session_hash = hashlib.sha256(session_id.encode()).hexdigest()
+
+            settings = session_manager.settings
+            ttl_seconds = settings.session_ttl_days * 24 * 60 * 60
+            expires_at = datetime.now(UTC).timestamp() + ttl_seconds
+
+            await redis_client.hset(
+                f"session:{session_hash}",
+                mapping={
+                    "user_id": str(user.id),
+                    "created_at": datetime.now(UTC).isoformat(),
+                    "expires_at": str(expires_at),
+                },
+            )
+            await redis_client.expire(f"session:{session_hash}", ttl_seconds)
+            await redis_client.aclose()
+
+            transport = ASGITransport(app=test_app)
+            client = AsyncClient(transport=transport, base_url="http://test")
+            client.cookies.set("session", session_id)
+            return client
+
+    return _make_client
+
+
+@pytest.fixture
+def make_auth_client(
+    test_app: FastAPI,
+    session_manager: SessionManager,
+    redis_url: str,
+) -> Callable[[str], Awaitable[AsyncClient]]:
+    """Factory fixture to create authenticated clients with arbitrary emails.
+
+    Usage:
+        async def test_something(make_auth_client):
+            client = await make_auth_client("custom@example.com")
+            resp = await client.get("/api/auth/me")
+            ...
+    """
+    return _auth_client_factory(test_app, session_manager, redis_url)
+
+
+# =============================================================================
+# Polyfactory factories for SQLAlchemy models
+# =============================================================================
+
+class UserFactory(SQLAlchemyFactory[auth_models.User]):
+    """Factory for User model."""
+    __model__ = auth_models.User
+    __session_persistence__ = "flush"
+
+    email = "test@example.com"
+    display_name = "Test User"
+    base_currency = "EUR"
+    timezone = "Europe/Madrid"
+
+
+class LoginTokenFactory(SQLAlchemyFactory[auth_models.LoginToken]):
+    """Factory for LoginToken model."""
+    __model__ = auth_models.LoginToken
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    token_hash = secrets.token_hex(32)
+    expires_at = datetime.now(UTC)
+    used_at = None
+
+
+class SessionFactory(SQLAlchemyFactory[auth_models.Session]):
+    """Factory for Session model."""
+    __model__ = auth_models.Session
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    session_hash = secrets.token_hex(32)
+    expires_at = datetime.now(UTC)
+    revoked_at = None
+    user_agent = "test-agent"
+    ip_address = "127.0.0.1"
+
+
+class AccountFactory(SQLAlchemyFactory[accounts_models.Account]):
+    """Factory for Account model."""
+    __model__ = accounts_models.Account
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    name = "Test Account"
+    type = "checking"
+    currency = "EUR"
+    opening_balance_minor = 0
+    archived_at = None
+
+
+class TransactionFactory(SQLAlchemyFactory[transactions_models.Transaction]):
+    """Factory for Transaction model."""
+    __model__ = transactions_models.Transaction
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    account_id = None  # Will be set by tests
+    booked_on = datetime.now(UTC).date()
+    amount_minor = 1000  # 10.00 EUR
+    description = "Test transaction"
+    category_id = None
+    transfer_id = None
+    import_hash = None
+    notes = None
+
+
+class CategoryFactory(SQLAlchemyFactory[categories_models.Category]):
+    """Factory for Category model."""
+    __model__ = categories_models.Category
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    parent_id = None
+    name = "Test Category"
+    kind = "expense"
+
+
+class CategoryRuleFactory(SQLAlchemyFactory[categories_models.CategoryRule]):
+    """Factory for CategoryRule model."""
+    __model__ = categories_models.CategoryRule
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    pattern = "test pattern"
+    match_type = "contains"
+    category_id = None  # Will be set by tests
+    priority = 0
+
+
+class BudgetFactory(SQLAlchemyFactory[budgets_models.Budget]):
+    """Factory for Budget model."""
+    __model__ = budgets_models.Budget
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    category_id = None  # Will be set by tests
+    month = datetime.now(UTC).replace(day=1).date()
+    limit_minor = 50000  # 500.00 EUR
+
+
+class ImportJobFactory(SQLAlchemyFactory[imports_models.ImportJob]):
+    """Factory for ImportJob model."""
+    __model__ = imports_models.ImportJob
+    __session_persistence__ = "flush"
+
+    user_id = None  # Will be set by tests
+    account_id = None  # Will be set by tests
+    status = imports_models.ImportStatus.PENDING
+    total = 0
+    processed = 0
+    inserted = 0
+    duplicates = 0
+    errors: dict[str, str] = {}
+    mapping: dict[str, str | None] = {}
+    file_path = None
+
+
+# Fixtures for easy factory access in tests
+
+@pytest.fixture
+def user_factory(db_session: AsyncSession) -> type[UserFactory]:
+    """User factory with session bound."""
+    UserFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return UserFactory
+
+
+@pytest.fixture
+def login_token_factory(db_session: AsyncSession) -> type[LoginTokenFactory]:
+    """LoginToken factory with session bound."""
+    LoginTokenFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return LoginTokenFactory
+
+
+@pytest.fixture
+def session_factory_model(db_session: AsyncSession) -> type[SessionFactory]:
+    """Session factory with session bound."""
+    SessionFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return SessionFactory
+
+
+@pytest.fixture
+def account_factory(db_session: AsyncSession) -> type[AccountFactory]:
+    """Account factory with session bound."""
+    AccountFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return AccountFactory
+
+
+@pytest.fixture
+def transaction_factory(db_session: AsyncSession) -> type[TransactionFactory]:
+    """Transaction factory with session bound."""
+    TransactionFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return TransactionFactory
+
+
+@pytest.fixture
+def category_factory(db_session: AsyncSession) -> type[CategoryFactory]:
+    """Category factory with session bound."""
+    CategoryFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return CategoryFactory
+
+
+@pytest.fixture
+def category_rule_factory(db_session: AsyncSession) -> type[CategoryRuleFactory]:
+    """CategoryRule factory with session bound."""
+    CategoryRuleFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return CategoryRuleFactory
+
+
+@pytest.fixture
+def budget_factory(db_session: AsyncSession) -> type[BudgetFactory]:
+    """Budget factory with session bound."""
+    BudgetFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return BudgetFactory
+
+
+@pytest.fixture
+def import_job_factory(db_session: AsyncSession) -> type[ImportJobFactory]:
+    """ImportJob factory with session bound."""
+    ImportJobFactory.set_session(db_session)  # type: ignore[attr-defined]
+    return ImportJobFactory
+
+
+# Convenience fixtures that create and persist common setups
+
+@pytest.fixture
+async def test_user(user_factory: UserFactory) -> auth_models.User:
+    """Create and persist a test user."""
+    return await user_factory.create_async()
+
+
+@pytest.fixture
+async def test_account(account_factory: AccountFactory, test_user: auth_models.User) -> accounts_models.Account:
+    """Create and persist a test account for the test user."""
+    return await account_factory.create_async(user_id=test_user.id)
+
+
+@pytest.fixture
+async def test_category(category_factory: CategoryFactory, test_user: auth_models.User) -> categories_models.Category:
+    """Create and persist a test category for the test user."""
+    return await category_factory.create_async(user_id=test_user.id, kind="expense")
+
+
+@pytest.fixture
+async def test_income_category(category_factory: CategoryFactory, test_user: auth_models.User) -> categories_models.Category:
+    """Create and persist a test income category for the test user."""
+    return await category_factory.create_async(user_id=test_user.id, kind="income")
+
+
+@pytest.fixture
+async def test_transaction(
+    transaction_factory: TransactionFactory,
+    test_user: auth_models.User,
+    test_account: accounts_models.Account,
+) -> transactions_models.Transaction:
+    """Create and persist a test transaction."""
+    return await transaction_factory.create_async(
+        user_id=test_user.id,
+        account_id=test_account.id,
+        amount_minor=1000,
+        description="Test transaction",
+    )
 
 
 @pytest.fixture(autouse=True)
