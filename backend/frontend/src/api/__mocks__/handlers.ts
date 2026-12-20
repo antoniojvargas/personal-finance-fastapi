@@ -408,10 +408,16 @@ export const handlers = [
     });
   }),
 
+  // Imports: list
+  http.get('/api/imports', async () => {
+    await delay(50);
+    return HttpResponse.json([]);
+  }),
+
   // Imports: create
   http.post('/api/imports', async () => {
     await delay(100);
-    return HttpResponse.json({ import_id: crypto.randomUUID() }, { status: 202 });
+    return HttpResponse.json({ import_id: crypto.randomUUID(), status: 'pending' }, { status: 202 });
   }),
 
   // Imports: preview
@@ -424,6 +430,27 @@ export const handlers = [
         ['2024-01-16', 'Supermercado', '-50.25'],
       ],
       suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+    });
+  }),
+
+  // Imports: get status
+  http.get('/api/imports/:job_id', async ({ params }) => {
+    await delay(50);
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      id: params.job_id,
+      user_id: 'user-1',
+      account_id: '1',
+      status: 'done',
+      total: 2,
+      processed: 2,
+      inserted: 2,
+      duplicates: 0,
+      errors: {},
+      mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+      file_path: '/tmp/import.csv',
+      created_at: now,
+      updated_at: now,
     });
   }),
 

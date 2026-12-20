@@ -129,6 +129,17 @@ export const api = {
     return handleResponse(response);
   },
 
+  postForm: async <T>(path: string, formData: FormData): Promise<T> => {
+    const baseUrl = import.meta.env.VITEST ? 'http://localhost' : '';
+    const url = path.startsWith('http') ? path : `${baseUrl}${path}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      body: formData,
+      credentials: 'include',
+    });
+    return handleResponse<T>({ response });
+  },
+
   patch: async <T>(path: string, body?: unknown): Promise<T> => {
     const response = await apiClient.PATCH(path, { body });
     return handleResponse(response);
