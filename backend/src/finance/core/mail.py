@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -191,7 +192,8 @@ def create_mailer() -> Mailer:
     """Factory to create the appropriate mailer based on environment."""
     settings = get_settings()
 
-    if settings.app_env == "test":
+    use_smtp = os.environ.get("MAILER_BACKEND", "").lower() == "smtp"
+    if settings.app_env == "test" and not use_smtp:
         return InMemoryMailer()
 
     template_dir = Path(__file__).parent / "templates"
