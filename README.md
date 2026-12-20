@@ -165,7 +165,7 @@ El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre en cada
 
 - Exigir pull request antes de hacer merge (sin push directo a `main`).
 - Exigir que pasen todos los checks de CI (`strict: true` — rama actualizada con `main`).
-- Requerir al menos 1 aprobación y descartar revisiones obsoletas ante nuevos commits.
+- Revisiones obligatorias en `0` (`required_approving_review_count: 0`) para flujo individual, manteniendo `dismiss_stale_reviews: true` (subir a `1` si se incorporan más colaboradores).
 - Resolver conversaciones pendientes antes del merge.
 - Prohibir *force pushes* y borrado de `main`.
 - No aplicar excepciones ni para administradores (`enforce_admins: true`).
@@ -191,7 +191,7 @@ gh api --method PUT repos/antoniojvargas/personal-finance-fastapi/branches/main/
   "enforce_admins": true,
   "required_pull_request_reviews": {
     "dismiss_stale_reviews": true,
-    "required_approving_review_count": 1
+    "required_approving_review_count": 0
   },
   "required_conversation_resolution": true,
   "restrictions": null,
