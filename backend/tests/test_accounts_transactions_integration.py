@@ -280,3 +280,159 @@ class TestTransactionsCRUD:
         assert (
             await async_client.delete(f"/api/transactions/{missing_id}", cookies=cookies)
         ).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_transaction_category_sign_validation(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        cookie = await _login_user(async_client, in_memory_mailer, "txn-val@test.com")
+        cookies = {"session": cookie}
+
+        acc_resp = await async_client.post(
+            "/api/accounts",
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 0,
+            },
+            cookies=cookies,
+        )
+        account_id = acc_resp.json()["id"]
+        exp_cat_id = (
+            await async_client.post(
+                "/api/categories",
+                json={"name": "Exp Val", "kind": "expense"},
+                cookies=cookies,
+            )
+        ).json()["id"]
+        inc_cat_id = (
+            await async_client.post(
+                "/api/categories",
+                json={"name": "Inc Val", "kind": "income"},
+                cookies=cookies,
+            )
+        ).json()["id"]
+
+        bad_exp = await async_client.post(
+            "/api/transactions",
+            json={
+                "account_id": account_id,
+                "booked_on": "2026-01-22",
+                "amount_minor": 1000,
+                "description": "Wrong sign",
+                "category_id": exp_cat_id,
+            },
+            cookies=cookies,
+        )
+        assert bad_exp.status_code == 422
+
+        bad_inc = await async_client.post(
+            "/api/transactions",
+            json={
+                "account_id": account_id,
+                "booked_on": "2026-01-22",
+                "amount_minor": -1000,
+                "description": "Wrong sign",
+                "category_id": inc_cat_id,
+            },
+            cookies=cookies,
+        )
+        assert bad_inc.status_code == 422
+
+        inc_id = (
+            await async_client.post(
+                "/api/transactions",
+                json={
+                    "account_id": account_id,
+                    "booked_on": "2026-01-22",
+                    "amount_minor": 1000,
+                    "description": "Valid income",
+                    "category_id": inc_cat_id,
+                },
+                cookies=cookies,
+            )
+        ).json()["id"]
+
+        bad_patch = await async_client.patch(
+            f"/api/transactions/{inc_id}",
+            json={"category_id": exp_cat_id},
+            cookies=cookies,
+        )
+        assert bad_patch.status_code == 422
+
+
+class TestBudgetsAndCategoriesCRUD:
+    """Additional CRUD coverage for budgets and categories."""
+
+    @pytest.mark.asyncio
+    async def test_budget_and_category_lifecycle(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        cookie = await _login_user(async_client, in_memory_mailer, "bc-crud@test.com")
+        cookies = {"session": cookie}
+
+        cat_resp = await async_client.post(
+            "/api/categories",
+            json={"name": "Hobbies", "kind": "expense"},
+            cookies=cookies,
+        )
+        assert cat_resp.status_code == 201
+        cat_id = cat_resp.json()["id"]
+
+        # Update category
+        cat_patch = await async_client.patch(
+            f"/api/categories/{cat_id}",
+            json={"name": "Leisure"},
+            cookies=cookies,
+        )
+        assert cat_patch.status_code == 200
+        assert cat_patch.json()["name"] == "Leisure"
+
+        # Create, get, update and delete budget
+        bud_resp = await async_client.post(
+            "/api/budgets",
+            json={"category_id": cat_id, "month": "2026-06", "limit_minor": 30000},
+            cookies=cookies,
+        )
+        assert bud_resp.status_code == 201
+        bud_id = bud_resp.json()["id"]
+
+        bud_get = await async_client.get(f"/api/budgets/{bud_id}", cookies=cookies)
+        assert bud_get.status_code == 200
+        assert bud_get.json()["limit_minor"] == 30000
+
+        bud_list = await async_client.get("/api/budgets?month=2026-06", cookies=cookies)
+        assert bud_list.status_code == 200
+        assert len(bud_list.json()["budgets"]) == 1
+
+        bud_patch = await async_client.patch(
+            f"/api/budgets/{bud_id}",
+            json={"limit_minor": 45000},
+            cookies=cookies,
+        )
+        assert bud_patch.status_code == 200
+        assert bud_patch.json()["limit_minor"] == 45000
+
+        bud_del = await async_client.delete(f"/api/budgets/{bud_id}", cookies=cookies)
+        assert bud_del.status_code == 204
+
+        # Delete category
+        cat_del = await async_client.delete(f"/api/categories/{cat_id}", cookies=cookies)
+        assert cat_del.status_code == 204
+
+        # 404 cases
+        missing_id = str(uuid4())
+        assert (
+            await async_client.get(f"/api/budgets/{missing_id}", cookies=cookies)
+        ).status_code == 404
+        assert (
+            await async_client.delete(f"/api/budgets/{missing_id}", cookies=cookies)
+        ).status_code == 404
+        assert (
+            await async_client.delete(f"/api/categories/{missing_id}", cookies=cookies)
+        ).status_code == 404
