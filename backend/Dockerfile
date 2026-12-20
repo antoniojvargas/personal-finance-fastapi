@@ -15,11 +15,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy dependency files first for better layer caching
 COPY pyproject.toml uv.lock ./
 
-# Install dependencies in a separate layer
-RUN uv sync --frozen --no-dev
+# Install third-party dependencies in a separate layer for better layer caching
+RUN uv sync --frozen --no-dev --no-install-project
 
 # Copy application code
 COPY src/ ./src/
+
+# Install the local finance package
+RUN uv sync --frozen --no-dev
 
 # Expose port
 EXPOSE 3000
