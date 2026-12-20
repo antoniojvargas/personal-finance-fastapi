@@ -237,6 +237,10 @@ jobs:
         working-directory: e2e
         run: npm test
 
+      - name: Print E2E container logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.e2e.yml logs --tail=100
+
       - name: Upload Playwright artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4

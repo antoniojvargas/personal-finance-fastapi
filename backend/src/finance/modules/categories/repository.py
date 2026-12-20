@@ -41,10 +41,21 @@ class CategoryRepository:
         kind: str | None = None,
         parent_id: UUID | None = None,
     ) -> Category | None:
+        values: dict[str, str | UUID] = {}
+        if name is not None:
+            values["name"] = name
+        if kind is not None:
+            values["kind"] = kind
+        if parent_id is not None:
+            values["parent_id"] = parent_id
+
+        if not values:
+            return await self.get_by_id(category_id, user_id)
+
         stmt = (
             update(Category)
             .where(Category.id == category_id, Category.user_id == user_id)
-            .values(name=name, kind=kind, parent_id=parent_id)
+            .values(**values)
             .returning(Category)
         )
         result = await self.session.execute(stmt)

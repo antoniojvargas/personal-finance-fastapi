@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -24,6 +25,11 @@ from finance.modules.transactions import models as transactions_models  # noqa: 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+
+# Respect DATABASE_URL from environment when running via CLI (e.g. Docker/CI)
+database_url = os.environ.get("DATABASE_URL")
+if database_url and config.attributes.get("connection") is None:
+    config.set_main_option("sqlalchemy.url", database_url)
 
 target_metadata = Base.metadata
 
