@@ -408,10 +408,92 @@ export const handlers = [
     });
   }),
 
+  // Budgets: list by month
+  http.get('/api/budgets', async ({ request }) => {
+    await delay(50);
+    const url = new URL(request.url);
+    const month = url.searchParams.get('month') ?? '2026-01';
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      budgets: [
+        {
+          id: 'budget-1',
+          user_id: 'user-1',
+          category_id: '1',
+          category_name: 'Food',
+          month: `${month}-01`,
+          limit_minor: 50000,
+          spent_minor: 25000,
+          remaining_minor: 25000,
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+    });
+  }),
+
+  // Budgets: create
+  http.post('/api/budgets', async ({ request }) => {
+    await delay(100);
+    const body = (await request.json()) as {
+      category_id: string;
+      month: string;
+      limit_minor: number;
+    };
+    const now = new Date().toISOString();
+    return HttpResponse.json(
+      {
+        id: crypto.randomUUID(),
+        user_id: 'user-1',
+        category_id: body.category_id,
+        category_name: 'Food',
+        month: `${body.month}-01`,
+        limit_minor: body.limit_minor,
+        spent_minor: 0,
+        remaining_minor: body.limit_minor,
+        created_at: now,
+        updated_at: now,
+      },
+      { status: 201 }
+    );
+  }),
+
+  // Budgets: update limit
+  http.patch('/api/budgets/:budget_id', async ({ params, request }) => {
+    await delay(100);
+    const body = (await request.json()) as { limit_minor?: number };
+    const limitMinor = body.limit_minor ?? 50000;
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      id: params.budget_id,
+      user_id: 'user-1',
+      category_id: '1',
+      category_name: 'Food',
+      month: '2026-01-01',
+      limit_minor: limitMinor,
+      spent_minor: 0,
+      remaining_minor: limitMinor,
+      created_at: now,
+      updated_at: now,
+    });
+  }),
+
+  // Budgets: delete
+  http.delete('/api/budgets/:budget_id', async () => {
+    await delay(100);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // Imports: list
+  http.get('/api/imports', async () => {
+    await delay(50);
+    return HttpResponse.json([]);
+  }),
+
   // Imports: create
   http.post('/api/imports', async () => {
     await delay(100);
-    return HttpResponse.json({ import_id: crypto.randomUUID() }, { status: 202 });
+    return HttpResponse.json({ import_id: crypto.randomUUID(), status: 'pending' }, { status: 202 });
   }),
 
   // Imports: preview
@@ -424,6 +506,62 @@ export const handlers = [
         ['2024-01-16', 'Supermercado', '-50.25'],
       ],
       suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+    });
+  }),
+
+  // Imports: get status
+  http.get('/api/imports/:job_id', async ({ params }) => {
+    await delay(50);
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      id: params.job_id,
+      user_id: 'user-1',
+      account_id: '1',
+      status: 'done',
+      total: 2,
+      processed: 2,
+      inserted: 2,
+      duplicates: 0,
+      errors: {},
+      mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+      file_path: '/tmp/import.csv',
+      created_at: now,
+      updated_at: now,
+    });
+  }),
+
+  // Reports: spending
+  http.get('/api/reports/spending', async () => {
+    await delay(50);
+    return HttpResponse.json({
+      items: [
+        { group: 'Comida (EUR)', amount_minor: 45000, count: 8 },
+        { group: 'Transporte (EUR)', amount_minor: 15000, count: 4 },
+      ],
+      total_minor: 60000,
+    });
+  }),
+
+  // Reports: cashflow
+  http.get('/api/reports/cashflow', async () => {
+    await delay(50);
+    return HttpResponse.json({
+      months: [
+        {
+          month: '2026-11',
+          income_minor: 250000,
+          expense_minor: 120000,
+          net_minor: 130000,
+          currency: 'EUR',
+        },
+        {
+          month: '2026-12',
+          income_minor: 260000,
+          expense_minor: 140000,
+          net_minor: 120000,
+          currency: 'EUR',
+        },
+      ],
     });
   }),
 

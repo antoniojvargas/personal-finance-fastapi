@@ -2,6 +2,7 @@ import { Outlet, NavLink } from 'react-router';
 import { useState } from 'react';
 import { useMe } from '../hooks/useMe';
 import { useLogout } from '../hooks/useLogout';
+import { useLedgerRealtimeSync } from '../hooks/useLedgerRealtimeSync';
 
 /**
  * Protected Layout - Authenticated app shell with sidebar navigation.
@@ -14,6 +15,7 @@ import { useLogout } from '../hooks/useLogout';
 export default function ProtectedLayout() {
   const { data: user } = useMe();
   const logout = useLogout();
+  useLedgerRealtimeSync({ enabled: Boolean(user) });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 

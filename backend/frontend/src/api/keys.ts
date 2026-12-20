@@ -104,6 +104,13 @@ export const queryKeys = {
 
   /** Reports queries */
   reports: {
+    /** Spending report by category or month */
+    spending: (filters: {
+      from: string;
+      to: string;
+      group_by?: 'category' | 'month';
+      currency?: string;
+    }) => key('reports', 'spending', filters),
     /** Income vs expense report */
     incomeExpense: (filters: {
       date_from: string;
@@ -111,7 +118,7 @@ export const queryKeys = {
       group_by?: 'day' | 'week' | 'month' | 'category';
     }) => key('reports', 'income-expense', filters),
     /** Cash flow report */
-    cashFlow: (filters: { date_from: string; date_to: string }) =>
+    cashFlow: (filters: { months?: number; currency?: string; date_from?: string; date_to?: string }) =>
       key('reports', 'cash-flow', filters),
     /** Net worth report */
     netWorth: (filters?: { date?: string }) => key('reports', 'net-worth', filters ?? {}),
