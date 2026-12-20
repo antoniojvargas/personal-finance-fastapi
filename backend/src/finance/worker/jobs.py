@@ -19,6 +19,8 @@ from finance.core.config import get_settings
 from finance.core.logging import get_logger
 from finance.core.money import Money
 from finance.modules.accounts.models import Account
+from finance.modules.auth import models as auth_models  # noqa: F401
+from finance.modules.budgets import models as budgets_models  # noqa: F401
 from finance.modules.categories.models import Category, CategoryRule
 from finance.modules.categories.rule_engine import MatchResult, Rule, RuleEngine
 from finance.modules.imports.models import ImportJob, ImportStatus
