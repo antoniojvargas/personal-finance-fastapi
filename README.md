@@ -99,6 +99,45 @@ make test-frontend
 make test-e2e
 ```
 
+### Pila E2E (Playwright + `docker-compose.e2e.yml`)
+
+La suite E2E vive en `e2e/` y corre sobre **Chromium** contra un stack aislado definido en `docker-compose.e2e.yml`:
+
+- **`postgres-e2e` y `redis-e2e`**: efímeros en `tmpfs` para arrancar limpios en cada ejecución.
+- **`mailpit-e2e`**: captura los correos SMTP reales y expone la API HTTP en `http://localhost:8025`.
+- **`backend-e2e`**: corre con `APP_ENV=test`, ejecuta `alembic upgrade head` al arrancar y comparte el volumen `e2e_uploads` con el worker.
+- **`worker-e2e`**: worker `arq` con `APP_ENV=test` para procesar importaciones CSV y publicar progreso por Redis Pub/Sub.
+- **`frontend-e2e`**: servidor Vite en `http://localhost:5173` proxiando `/api` (HTTP + WebSocket) hacia `backend-e2e`.
+
+El helper `e2e/helpers/auth.ts` (`login(page, email)`) autentica pidiendo el magic link real desde `/login` y leyendo el enlace desde Mailpit (`GET /api/v1/messages`), probando así el flujo real de email sin endpoints de puerta trasera.
+
+```bash
+# 1. Levantar la pila E2E
+docker compose -f docker-compose.e2e.yml up -d --build
+
+# 2. Instalar dependencias y navegador Chromium (primera vez)
+cd e2e
+npm install
+npx playwright install chromium
+
+# 3. Ejecutar toda la suite o solo @smoke
+npm test
+npm run test:smoke
+
+# 4. Abrir reporte HTML (en CI se activan 2 reintentos automáticos)
+npm run report
+
+# 5. Apagar y limpiar contenedores/volúmenes E2E
+cd ..
+docker compose -f docker-compose.e2e.yml down -v
+```
+
+Specs incluidos en `e2e/tests/`:
+- `smoke.spec.ts` (`@smoke`): login visible, `/api/health` ok y `/api/ws` sin sesión rechazado.
+- `critical-flow.spec.ts`: login por email, crear cuenta, añadir y categorizar gasto, crear presupuesto y comprobar progreso.
+- `import.spec.ts`: importar fixture CSV, seguir progreso hasta el 100 %, verificar movimientos y reimportar con 0 insertados.
+- `realtime.spec.ts`: sincronización en tiempo real entre dos pestañas abiertas.
+
 ### Pirámide de pruebas (4 capas)
 
 | Capa | Qué valida | Herramientas | Cobertura objetivo |
