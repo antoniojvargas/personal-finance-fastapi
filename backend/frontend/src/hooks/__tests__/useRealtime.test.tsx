@@ -242,4 +242,45 @@ describe('useRealtime', () => {
     });
     expect(MockWebSocket.instances).toHaveLength(4);
   });
+
+  it('ignores malformed JSON frames and triggers onReconnect only after a dropped connection', () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    const onMessage = vi.fn();
+    const onReconnect = vi.fn();
+
+    function Harness() {
+      useRealtime({ onMessage, onReconnect });
+      return null;
+    }
+
+    mount(<Harness />);
+
+    act(() => {
+      MockWebSocket.instances[0].open();
+    });
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    // Send malformed JSON frame directly
+    act(() => {
+      MockWebSocket.instances[0].onmessage?.call(
+        MockWebSocket.instances[0] as unknown as WebSocket,
+        new MessageEvent('message', { data: '{invalid-json' })
+      );
+    });
+    expect(onMessage).not.toHaveBeenCalled();
+
+    // Drop and reconnect -> onReconnect fires once
+    act(() => {
+      MockWebSocket.instances[0].drop();
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    act(() => {
+      MockWebSocket.instances[1].open();
+    });
+
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
 });
