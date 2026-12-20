@@ -137,3 +137,36 @@ jobs:
       - name: Run pytest with coverage
         working-directory: backend
         run: uv run pytest --cov=finance --cov-report=term-missing --cov-branch
+
+  frontend-test:
+    name: Frontend tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: backend/frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend tests with coverage
+        working-directory: backend/frontend
+        run: npm run test:coverage
+
+      - name: Build frontend
+        working-directory: backend/frontend
+        run: npm run build
+
+      - name: Check OpenAPI type drift
+        working-directory: backend/frontend
+        run: |
+          npm run generate:types
+          git diff --exit-code -- src/api/types.ts
