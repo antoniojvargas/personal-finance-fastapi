@@ -170,3 +170,39 @@ jobs:
         run: |
           npm run generate:types
           git diff --exit-code -- src/api/types.ts
+
+  audit:
+    name: Security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Export locked backend requirements
+        working-directory: backend
+        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+
+      - name: Run pip-audit on backend lockfile
+        working-directory: backend
+        run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --strict
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run npm audit (high+)
+        working-directory: backend/frontend
+        run: npm audit --audit-level=high
