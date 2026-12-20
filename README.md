@@ -170,9 +170,9 @@ El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre en cada
 - Prohibir *force pushes* y borrado de `main`.
 - No aplicar excepciones ni para administradores (`enforce_admins: true`).
 
-> **Estado actual:** este repositorio es **privado** y la API de GitHub devuelve `403: Upgrade to GitHub Pro or make this repository public to enable this feature.` tanto en Branch Protection como en Rulesets. La política queda lista para activarse en cuanto el repositorio pase a público o a GitHub Pro.
+> **Estado actual:** **activa** en GitHub sobre la rama `main` (repositorio público).
 
-Comando `gh` listo para aplicarla:
+Comando `gh` utilizado para aplicarla:
 
 ```bash
 gh api --method PUT repos/antoniojvargas/personal-finance-fastapi/branches/main/protection \
