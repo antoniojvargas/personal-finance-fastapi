@@ -27,13 +27,13 @@ test.describe('Critical user flow', () => {
     await accountDialog.getByRole('button', { name: 'Crear cuenta' }).click();
 
     await expect(accountDialog).toBeHidden();
-    await expect(page.getByText(accountName)).toBeVisible();
+    await expect(page.getByRole('heading', { name: accountName })).toBeVisible();
 
     // 3. Add an expense on /transactions
     await page.getByRole('link', { name: 'Transacciones' }).click();
     await expect(page).toHaveURL(/\/transactions/);
 
-    await page.getByRole('button', { name: 'Nueva transacción' }).click();
+    await page.getByRole('button', { name: 'Nueva transacción' }).first().click();
     const txnDialog = page.getByRole('dialog');
     await expect(txnDialog).toBeVisible();
 
@@ -42,7 +42,7 @@ test.describe('Critical user flow', () => {
     await txnDialog.getByRole('button', { name: 'Crear transacción' }).click();
 
     await expect(txnDialog).toBeHidden();
-    await expect(page.getByText(expenseDescription)).toBeVisible();
+    await expect(page.getByText(expenseDescription).first()).toBeVisible();
 
     // 4. Categorize the expense inline as "Food"
     const categorySelect = page.getByLabel(`Categoría de ${expenseDescription}`);

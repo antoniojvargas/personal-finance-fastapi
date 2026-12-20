@@ -239,12 +239,13 @@ async def create_import(
     async with aiofiles.open(file_path, "wb") as f:
         await f.write(content)
 
-    # Create ImportJob
+    # Create ImportJob and commit before enqueueing so the worker can read it immediately
     job = await service.create_import_job(user.id, account_id, str(file_path), mapping_dict)
+    await service.repository.session.commit()
 
-    # Enqueue job in arq
+    # Enqueue job in arq on the configured worker queue
     redis = await create_pool(get_redis_settings())
-    await redis.enqueue_job("process_csv_import", job_id=str(job.id))
+    await redis.enqueue_job("process_csv_import", job_id=str(job.id), _queue_name="finance")
     await redis.close()
 
     logger.info(
