@@ -17,15 +17,36 @@ export interface ImportProgressPayload {
   errors_count: number;
 }
 
+export type TransactionEventType =
+  | 'transaction.created'
+  | 'transaction.updated'
+  | 'transaction.deleted';
+
+export interface TransactionEventPayload {
+  type?: TransactionEventType;
+  user_id?: string;
+  transaction_id: string;
+  account_id: string;
+  booked_on: string;
+  amount_minor: number;
+  amount_major?: string;
+  description: string;
+  category_id: string | null;
+  notes: string | null;
+  currency?: string;
+}
+
 export type RealtimeMessage =
   | { type: 'import_progress'; payload: ImportProgressPayload }
   | { type: 'ledger_update'; payload: Record<string, unknown> }
+  | { type: TransactionEventType; payload: TransactionEventPayload }
   | { type: 'notification'; payload: Record<string, unknown> };
 
 export interface UseRealtimeOptions {
   enabled?: boolean;
   // eslint-disable-next-line no-unused-vars -- parameter name documents the callback signature
   onMessage?: (message: RealtimeMessage) => void;
+  onReconnect?: () => void;
 }
 
 export interface UseRealtimeResult {
@@ -72,6 +93,9 @@ function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   return (
     (record.type === 'import_progress' ||
       record.type === 'ledger_update' ||
+      record.type === 'transaction.created' ||
+      record.type === 'transaction.updated' ||
+      record.type === 'transaction.deleted' ||
       record.type === 'notification') &&
     typeof record.payload === 'object' &&
     record.payload !== null
@@ -82,6 +106,7 @@ function isRealtimeMessage(value: unknown): value is RealtimeMessage {
 type MessageListener = (message: RealtimeMessage) => void;
 // eslint-disable-next-line no-unused-vars -- parameter name documents the listener signature
 type StatusListener = (status: RealtimeStatus) => void;
+type ReconnectListener = () => void;
 
 // eslint-disable-next-line no-unused-vars -- parameter name documents factory signature
 type WebSocketFactory = (url: string) => WebSocket;
@@ -95,8 +120,10 @@ class SharedRealtimeManager {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private status: RealtimeStatus = 'idle';
   private lastMessage: RealtimeMessage | null = null;
+  private wasReconnecting = false;
   private messageListeners = new Set<MessageListener>();
   private statusListeners = new Set<StatusListener>();
+  private reconnectListeners = new Set<ReconnectListener>();
   private socketFactory: WebSocketFactory = defaultWebSocketFactory;
 
   setSocketFactory(factory: WebSocketFactory): void {
@@ -115,10 +142,17 @@ class SharedRealtimeManager {
     return this.refCount;
   }
 
-  subscribe(onStatus: StatusListener, onMessage?: MessageListener): () => void {
+  subscribe(
+    onStatus: StatusListener,
+    onMessage?: MessageListener,
+    onReconnect?: ReconnectListener
+  ): () => void {
     this.statusListeners.add(onStatus);
     if (onMessage) {
       this.messageListeners.add(onMessage);
+    }
+    if (onReconnect) {
+      this.reconnectListeners.add(onReconnect);
     }
 
     this.refCount += 1;
@@ -136,6 +170,9 @@ class SharedRealtimeManager {
       this.statusListeners.delete(onStatus);
       if (onMessage) {
         this.messageListeners.delete(onMessage);
+      }
+      if (onReconnect) {
+        this.reconnectListeners.delete(onReconnect);
       }
 
       this.refCount = Math.max(0, this.refCount - 1);
@@ -162,10 +199,12 @@ class SharedRealtimeManager {
     }
     this.refCount = 0;
     this.attempt = 0;
+    this.wasReconnecting = false;
     this.status = 'idle';
     this.lastMessage = null;
     this.messageListeners.clear();
     this.statusListeners.clear();
+    this.reconnectListeners.clear();
     this.socketFactory = defaultWebSocketFactory;
   }
 
@@ -208,8 +247,15 @@ class SharedRealtimeManager {
 
     ws.onopen = () => {
       if (this.socket !== ws) return;
+      const didReconnect = this.wasReconnecting;
       this.attempt = 0;
+      this.wasReconnecting = false;
       this.setStatus('connected');
+      if (didReconnect) {
+        for (const listener of this.reconnectListeners) {
+          listener();
+        }
+      }
     };
 
     ws.onmessage = event => {
@@ -250,6 +296,7 @@ class SharedRealtimeManager {
     this.clearReconnectTimer();
     const delayMs = computeReconnectDelay(this.attempt);
     this.attempt += 1;
+    this.wasReconnecting = true;
     this.setStatus('reconnecting');
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
@@ -262,6 +309,7 @@ class SharedRealtimeManager {
   private disconnect(): void {
     this.clearReconnectTimer();
     this.attempt = 0;
+    this.wasReconnecting = false;
     const ws = this.socket;
     this.socket = null;
     if (ws) {
@@ -299,8 +347,9 @@ export function resetRealtimeManager(): void {
  * with exponential backoff + jitter reconnection while subscribers remain active.
  */
 export function useRealtime(options: UseRealtimeOptions = {}): UseRealtimeResult {
-  const { enabled = true, onMessage } = options;
+  const { enabled = true, onMessage, onReconnect } = options;
   const onMessageRef = useRef(onMessage);
+  const onReconnectRef = useRef(onReconnect);
   const [status, setStatus] = useState<RealtimeStatus>(() =>
     enabled ? realtimeManager.getStatus() : 'idle'
   );
@@ -309,6 +358,10 @@ export function useRealtime(options: UseRealtimeOptions = {}): UseRealtimeResult
   useEffect(() => {
     onMessageRef.current = onMessage;
   }, [onMessage]);
+
+  useEffect(() => {
+    onReconnectRef.current = onReconnect;
+  }, [onReconnect]);
 
   useEffect(() => {
     if (!enabled) {
@@ -322,6 +375,9 @@ export function useRealtime(options: UseRealtimeOptions = {}): UseRealtimeResult
       message => {
         setLastMessage(message);
         onMessageRef.current?.(message);
+      },
+      () => {
+        onReconnectRef.current?.();
       }
     );
 
