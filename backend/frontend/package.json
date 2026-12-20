@@ -12,7 +12,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,json,css,md}\"",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "generate:types": "openapi-typescript /Users/antoniovargas/Developer/personal-finance-fastapi/backend/openapi.json -o src/api/types.ts",
+    "generate:types": "openapi-typescript ../openapi.json -o src/api/types.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

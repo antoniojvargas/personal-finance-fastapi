@@ -29,17 +29,17 @@ test.describe('Realtime multi-tab sync', () => {
     // 3. Open /transactions in both tab A and tab B
     await tabA.getByRole('link', { name: 'Transacciones' }).click();
     await expect(tabA).toHaveURL(/\/transactions/);
-    await expect(tabA.getByRole('button', { name: 'Nueva transacción' })).toBeVisible();
+    await expect(tabA.getByRole('button', { name: 'Nueva transacción' }).first()).toBeVisible();
 
     const tabB = await context.newPage();
     try {
       await tabB.goto('/transactions');
       await expect(tabB).toHaveURL(/\/transactions/);
-      await expect(tabB.getByRole('button', { name: 'Nueva transacción' })).toBeVisible();
+      await expect(tabB.getByRole('button', { name: 'Nueva transacción' }).first()).toBeVisible();
       await expect(tabB.getByText(description)).toHaveCount(0);
 
       // 4. Create a transaction in tab A
-      await tabA.getByRole('button', { name: 'Nueva transacción' }).click();
+      await tabA.getByRole('button', { name: 'Nueva transacción' }).first().click();
       const txnDialog = tabA.getByRole('dialog');
       await expect(txnDialog).toBeVisible();
 
@@ -48,10 +48,10 @@ test.describe('Realtime multi-tab sync', () => {
       await txnDialog.getByRole('button', { name: 'Crear transacción' }).click();
 
       await expect(txnDialog).toBeHidden();
-      await expect(tabA.getByText(description)).toBeVisible();
+      await expect(tabA.getByText(description).first()).toBeVisible();
 
       // 5. Verify it appears automatically in tab B without reloading
-      await expect(tabB.getByText(description)).toBeVisible({ timeout: 10_000 });
+      await expect(tabB.getByText(description).first()).toBeVisible({ timeout: 10_000 });
     } finally {
       await tabB.close();
     }

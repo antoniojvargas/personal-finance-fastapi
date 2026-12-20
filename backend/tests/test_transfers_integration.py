@@ -20,9 +20,7 @@ def _extract_token(sent_email: SentEmail) -> str:
     return match.group(1)
 
 
-async def _login_user(
-    client: AsyncClient, mailer: InMemoryMailer, email: str
-) -> str:
+async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
     """Login a user and return session cookie."""
     mailer.clear()
     resp = await client.post("/api/auth/magic-link", json={"email": email})
@@ -291,7 +289,12 @@ class TestBalanceWithTransfers:
         # Create two accounts
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         checking_id = resp.json()["id"]
@@ -300,7 +303,12 @@ class TestBalanceWithTransfers:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Savings", "type": "savings", "currency": "EUR", "opening_balance_minor": 50000},
+            json={
+                "name": "Savings",
+                "type": "savings",
+                "currency": "EUR",
+                "opening_balance_minor": 50000,
+            },
             cookies={"session": cookie},
         )
         savings_id = resp.json()["id"]
@@ -342,7 +350,12 @@ class TestBalanceWithTransfers:
         # Create account with 100000 opening balance
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Main", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Main",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -376,7 +389,12 @@ class TestBalanceWithTransfers:
         # Create second account for transfer
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Savings", "type": "savings", "currency": "EUR", "opening_balance_minor": 0},
+            json={
+                "name": "Savings",
+                "type": "savings",
+                "currency": "EUR",
+                "opening_balance_minor": 0,
+            },
             cookies={"session": cookie},
         )
         savings_id = resp.json()["id"]
@@ -414,7 +432,12 @@ class TestBalanceWithTransfers:
         # EUR account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "EUR Acc", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "EUR Acc",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         eur_id = resp.json()["id"]
@@ -422,7 +445,12 @@ class TestBalanceWithTransfers:
         # USD account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "USD Acc", "type": "checking", "currency": "USD", "opening_balance_minor": 50000},
+            json={
+                "name": "USD Acc",
+                "type": "checking",
+                "currency": "USD",
+                "opening_balance_minor": 50000,
+            },
             cookies={"session": cookie},
         )
         usd_id = resp.json()["id"]
@@ -434,8 +462,8 @@ class TestBalanceWithTransfers:
                 "from_account_id": eur_id,
                 "to_account_id": usd_id,
                 "booked_on": "2024-01-15",
-                "from_amount_minor": -10000,   # -100.00 EUR
-                "to_amount_minor": 11000,      # +110.00 USD
+                "from_amount_minor": -10000,  # -100.00 EUR
+                "to_amount_minor": 11000,  # +110.00 USD
                 "description": "FX transfer",
             },
             cookies={"session": cookie},
@@ -449,9 +477,9 @@ class TestBalanceWithTransfers:
         eur_acc = next(a for a in accounts if a["id"] == eur_id)
         usd_acc = next(a for a in accounts if a["id"] == usd_id)
 
-        assert eur_acc["current_balance_minor"] == 90000   # 100000 - 10000
+        assert eur_acc["current_balance_minor"] == 90000  # 100000 - 10000
         assert eur_acc["currency"] == "EUR"
-        assert usd_acc["current_balance_minor"] == 61000   # 50000 + 11000
+        assert usd_acc["current_balance_minor"] == 61000  # 50000 + 11000
         assert usd_acc["currency"] == "USD"
 
 
@@ -470,7 +498,12 @@ class TestCursorPagination:
         # Create account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Test", "type": "checking", "currency": "EUR", "opening_balance_minor": 1000000},
+            json={
+                "name": "Test",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 1000000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -498,7 +531,9 @@ class TestCursorPagination:
             params = {"limit": "5"}
             if cursor:
                 params["cursor"] = cursor
-            resp = await async_client.get("/api/transactions", params=params, cookies={"session": cookie})
+            resp = await async_client.get(
+                "/api/transactions", params=params, cookies={"session": cookie}
+            )
             assert resp.status_code == 200
             data = resp.json()
             all_txns.extend(data["transactions"])
@@ -531,7 +566,12 @@ class TestCursorPagination:
         # Create accounts
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "From", "type": "checking", "currency": "EUR", "opening_balance_minor": 1000000},
+            json={
+                "name": "From",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 1000000,
+            },
             cookies={"session": cookie},
         )
         from_id = resp.json()["id"]
@@ -565,7 +605,9 @@ class TestCursorPagination:
             params = {"limit": "4"}
             if cursor:
                 params["cursor"] = cursor
-            resp = await async_client.get("/api/transfers", params=params, cookies={"session": cookie})
+            resp = await async_client.get(
+                "/api/transfers", params=params, cookies={"session": cookie}
+            )
             assert resp.status_code == 200
             data = resp.json()
             all_transfers.extend(data["transfers"])
@@ -600,7 +642,9 @@ class TestCursorPagination:
             params = {"limit": "4"}
             if cursor:
                 params["cursor"] = cursor
-            resp = await async_client.get("/api/accounts", params=params, cookies={"session": cookie})
+            resp = await async_client.get(
+                "/api/accounts", params=params, cookies={"session": cookie}
+            )
             assert resp.status_code == 200
             data = resp.json()
             all_accounts.extend(data["accounts"])
@@ -625,7 +669,12 @@ class TestSignAndCategoryValidation:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Test", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Test",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -662,13 +711,20 @@ class TestSignAndCategoryValidation:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Test", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Test",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
 
         resp = await async_client.post(
-            "/api/categories", json={"name": "Salary", "kind": "income"}, cookies={"session": cookie}
+            "/api/categories",
+            json={"name": "Salary", "kind": "income"},
+            cookies={"session": cookie},
         )
         category_id = resp.json()["id"]
 
@@ -699,7 +755,12 @@ class TestSignAndCategoryValidation:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "From", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "From",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         from_id = resp.json()["id"]
@@ -712,7 +773,9 @@ class TestSignAndCategoryValidation:
 
         # Create income category
         resp = await async_client.post(
-            "/api/categories", json={"name": "Salary", "kind": "income"}, cookies={"session": cookie}
+            "/api/categories",
+            json={"name": "Salary", "kind": "income"},
+            cookies={"session": cookie},
         )
         category_id = resp.json()["id"]
 
@@ -745,7 +808,12 @@ class TestSignAndCategoryValidation:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "From", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "From",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         from_id = resp.json()["id"]
@@ -797,7 +865,12 @@ class TestSignAndCategoryValidation:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Test", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Test",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -808,7 +881,9 @@ class TestSignAndCategoryValidation:
         cat_expense = resp.json()["id"]
 
         resp = await async_client.post(
-            "/api/categories", json={"name": "Salary", "kind": "income"}, cookies={"session": cookie}
+            "/api/categories",
+            json={"name": "Salary", "kind": "income"},
+            cookies={"session": cookie},
         )
         cat_income = resp.json()["id"]
 
@@ -851,7 +926,12 @@ class TestTransferDeleteCascade:
         # Create accounts
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "From", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "From",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         from_id = resp.json()["id"]
@@ -885,7 +965,9 @@ class TestTransferDeleteCascade:
         assert len(transfer_txns) == 2
 
         # Delete transfer
-        resp = await async_client.delete(f"/api/transfers/{transfer_id}", cookies={"session": cookie})
+        resp = await async_client.delete(
+            f"/api/transfers/{transfer_id}", cookies={"session": cookie}
+        )
         assert resp.status_code == 204
 
         # Verify both transactions gone

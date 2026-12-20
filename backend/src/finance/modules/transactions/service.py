@@ -188,6 +188,7 @@ class TransactionService:
         logger.info("transaction_updated", transaction_id=str(txn_id), user_id=str(user_id))
 
         # Publish event (non-blocking, failures logged as warnings)
+        account = await self.account_repository.get_by_id(txn.account_id, user_id)
         await self.event_publisher.publish_transaction_updated(
             user_id=user_id,
             transaction_id=txn.id,
@@ -197,7 +198,7 @@ class TransactionService:
             description=txn.description,
             category_id=txn.category_id,
             notes=txn.notes,
-            currency=txn.account.currency,
+            currency=account.currency if account else "EUR",
         )
 
         return txn
@@ -214,7 +215,8 @@ class TransactionService:
         description = txn.description
         category_id = txn.category_id
         notes = txn.notes
-        currency = txn.account.currency
+        account = await self.account_repository.get_by_id(account_id, user_id)
+        currency = account.currency if account else "EUR"
 
         success = await self.repository.delete(txn_id, user_id)
         if not success:

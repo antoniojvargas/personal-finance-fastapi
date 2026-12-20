@@ -47,18 +47,13 @@ class CategoryRuleBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     pattern: str = Field(
-        ..., min_length=1, max_length=200,
-        description="Pattern for matching (contains or regex)"
+        ..., min_length=1, max_length=200, description="Pattern for matching (contains or regex)"
     )
     match_type: str = Field(
-        ..., pattern="^(contains|regex)$",
-        description="Match type: contains or regex"
+        ..., pattern="^(contains|regex)$", description="Match type: contains or regex"
     )
     category_id: UUID
-    priority: int = Field(
-        default=0, ge=0, le=1000,
-        description="Higher priority = evaluated first"
-    )
+    priority: int = Field(default=0, ge=0, le=1000, description="Higher priority = evaluated first")
 
 
 class CategoryRuleCreate(CategoryRuleBase):

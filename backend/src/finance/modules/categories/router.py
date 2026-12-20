@@ -194,7 +194,7 @@ async def apply_rules(
     categorized_count = await service.apply_rules(user.id)
     return RulesApplyResponse(
         categorized_count=categorized_count,
-        message=f"Applied rules to {categorized_count} transaction(s)"
+        message=f"Applied rules to {categorized_count} transaction(s)",
     )
 
 

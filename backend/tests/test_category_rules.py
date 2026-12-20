@@ -145,17 +145,19 @@ class TestRuleEngineMatching:
         # Contains rule (priority 10) wins over regex (priority 8)
         assert result.category_id == "cat-transport"
         assert result.rule_id == "1"
-        
+
         # Verify the regex DOES match by checking with a RuleEngine that only has the regex
-        regex_only_engine = RuleEngine([
-            Rule(
-                id="3",
-                pattern=r"uber.*eats",
-                match_type=MatchType.REGEX,
-                category_id="cat-food",
-                priority=8,
-            ),
-        ])
+        regex_only_engine = RuleEngine(
+            [
+                Rule(
+                    id="3",
+                    pattern=r"uber.*eats",
+                    match_type=MatchType.REGEX,
+                    category_id="cat-food",
+                    priority=8,
+                ),
+            ]
+        )
         result = regex_only_engine.match("uber eats delivery")
         assert result.matched is True
         assert result.category_id == "cat-food"
@@ -212,7 +214,7 @@ class TestRuleEngineUnicode:
             ),
         ]
         engine = RuleEngine(rules)
-        
+
         assert engine.match("café").matched is True
         assert engine.match("café").category_id == "cat-food"
         assert engine.match("café").matched is True
@@ -236,9 +238,11 @@ class TestRuleCRUD:
     """Integration tests for CategoryRule CRUD via API."""
 
     @pytest.mark.asyncio
-    async def test_create_rule(self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer) -> None:
+    async def test_create_rule(
+        self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer
+    ) -> None:
         cookie = await _login_user(async_client, in_memory_mailer, "rule@test.com")
-        
+
         # Create category first
         resp = await async_client.post(
             "/api/categories",
@@ -267,9 +271,11 @@ class TestRuleCRUD:
         assert data["priority"] == 10
 
     @pytest.mark.asyncio
-    async def test_create_rule_regex_validation(self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer) -> None:
+    async def test_create_rule_regex_validation(
+        self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer
+    ) -> None:
         cookie = await _login_user(async_client, in_memory_mailer, "regex@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "Food", "kind": "expense"},
@@ -302,23 +308,25 @@ class TestRuleCRUD:
         assert resp.status_code == 201
 
     @pytest.mark.asyncio
-    async def test_list_rules(self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer) -> None:
+    async def test_list_rules(
+        self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer
+    ) -> None:
         cookie = await _login_user(async_client, in_memory_mailer, "list@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "Cat1", "kind": "expense"},
             cookies={"session": cookie},
         )
         cat1 = resp.json()["id"]
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "Cat2", "kind": "expense"},
             cookies={"session": cookie},
         )
         cat2 = resp.json()["id"]
-        
+
         await async_client.post(
             "/api/categories/rules",
             json={"pattern": "uber", "match_type": "contains", "category_id": cat1, "priority": 10},
@@ -329,7 +337,7 @@ class TestRuleCRUD:
             json={"pattern": "lyft", "match_type": "contains", "category_id": cat2, "priority": 5},
             cookies={"session": cookie},
         )
-        
+
         resp = await async_client.get("/api/categories/rules", cookies={"session": cookie})
         assert resp.status_code == 200
         data = resp.json()
@@ -339,47 +347,63 @@ class TestRuleCRUD:
         assert data["rules"][1]["priority"] == 5
 
     @pytest.mark.asyncio
-    async def test_get_rule(self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer) -> None:
+    async def test_get_rule(
+        self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer
+    ) -> None:
         cookie = await _login_user(async_client, in_memory_mailer, "get@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "Test", "kind": "expense"},
             cookies={"session": cookie},
         )
         category_id = resp.json()["id"]
-        
+
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber", "match_type": "contains", "category_id": category_id, "priority": 10},
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": category_id,
+                "priority": 10,
+            },
             cookies={"session": cookie},
         )
         rule_id = resp.json()["id"]
-        
-        resp = await async_client.get(f"/api/categories/rules/{rule_id}", cookies={"session": cookie})
+
+        resp = await async_client.get(
+            f"/api/categories/rules/{rule_id}", cookies={"session": cookie}
+        )
         assert resp.status_code == 200
         data = resp.json()
         assert data["id"] == rule_id
         assert data["pattern"] == "uber"
 
     @pytest.mark.asyncio
-    async def test_update_rule(self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer) -> None:
+    async def test_update_rule(
+        self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer
+    ) -> None:
         cookie = await _login_user(async_client, in_memory_mailer, "update@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "Test", "kind": "expense"},
             cookies={"session": cookie},
         )
         category_id = resp.json()["id"]
-        
+
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber", "match_type": "contains", "category_id": category_id, "priority": 10},
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": category_id,
+                "priority": 10,
+            },
             cookies={"session": cookie},
         )
         rule_id = resp.json()["id"]
-        
+
         resp = await async_client.patch(
             f"/api/categories/rules/{rule_id}",
             json={"pattern": "lyft", "priority": 20},
@@ -391,28 +415,39 @@ class TestRuleCRUD:
         assert data["priority"] == 20
 
     @pytest.mark.asyncio
-    async def test_delete_rule(self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer) -> None:
+    async def test_delete_rule(
+        self, async_client: AsyncClient, in_memory_mailer: InMemoryMailer
+    ) -> None:
         cookie = await _login_user(async_client, in_memory_mailer, "delete@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "Test", "kind": "expense"},
             cookies={"session": cookie},
         )
         category_id = resp.json()["id"]
-        
+
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber", "match_type": "contains", "category_id": category_id, "priority": 10},
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": category_id,
+                "priority": 10,
+            },
             cookies={"session": cookie},
         )
         rule_id = resp.json()["id"]
-        
-        resp = await async_client.delete(f"/api/categories/rules/{rule_id}", cookies={"session": cookie})
+
+        resp = await async_client.delete(
+            f"/api/categories/rules/{rule_id}", cookies={"session": cookie}
+        )
         assert resp.status_code == 204
-        
+
         # Verify deleted
-        resp = await async_client.get(f"/api/categories/rules/{rule_id}", cookies={"session": cookie})
+        resp = await async_client.get(
+            f"/api/categories/rules/{rule_id}", cookies={"session": cookie}
+        )
         assert resp.status_code == 404
 
     @pytest.mark.asyncio
@@ -421,43 +456,53 @@ class TestRuleCRUD:
     ) -> None:
         """User A cannot see User B's rules."""
         cookie_a = await _login_user(async_client, in_memory_mailer, "usera@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "A Cat", "kind": "expense"},
             cookies={"session": cookie_a},
         )
         cat_a = resp.json()["id"]
-        
+
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber", "match_type": "contains", "category_id": cat_a, "priority": 10},
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": cat_a,
+                "priority": 10,
+            },
             cookies={"session": cookie_a},
         )
         assert resp.status_code == 201
-        
+
         cookie_b = await _login_user(async_client, in_memory_mailer, "userb@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "B Cat", "kind": "expense"},
             cookies={"session": cookie_b},
         )
         cat_b = resp.json()["id"]
-        
+
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "lyft", "match_type": "contains", "category_id": cat_b, "priority": 10},
+            json={
+                "pattern": "lyft",
+                "match_type": "contains",
+                "category_id": cat_b,
+                "priority": 10,
+            },
             cookies={"session": cookie_b},
         )
         assert resp.status_code == 201
-        
+
         # User A should only see their rules
         resp = await async_client.get("/api/categories/rules", cookies={"session": cookie_a})
         rules_a = resp.json()["rules"]
         assert len(rules_a) == 1
         assert rules_a[0]["pattern"] == "uber"
-        
+
         # User B should only see their rules
         resp = await async_client.get("/api/categories/rules", cookies={"session": cookie_b})
         rules_b = resp.json()["rules"]
@@ -470,20 +515,25 @@ class TestRuleCRUD:
     ) -> None:
         """Cannot create rule with another user's category."""
         cookie_a = await _login_user(async_client, in_memory_mailer, "usera@test.com")
-        
+
         resp = await async_client.post(
             "/api/categories",
             json={"name": "A Cat", "kind": "expense"},
             cookies={"session": cookie_a},
         )
         cat_a = resp.json()["id"]
-        
+
         cookie_b = await _login_user(async_client, in_memory_mailer, "userb@test.com")
-        
+
         # Try to use A's category
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber", "match_type": "contains", "category_id": cat_a, "priority": 10},
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": cat_a,
+                "priority": 10,
+            },
             cookies={"session": cookie_b},
         )
         assert resp.status_code == 404  # Category not found for user B
@@ -525,7 +575,12 @@ class TestRulesApply:
         # Create uncategorized transactions
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -533,17 +588,32 @@ class TestRulesApply:
         # Create transactions without category
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -5000, "description": "Uber ride"},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -5000,
+                "description": "Uber ride",
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-16", "amount_minor": -3000, "description": "Lyft ride"},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-16",
+                "amount_minor": -3000,
+                "description": "Lyft ride",
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-17", "amount_minor": -2000, "description": "Bus ticket"},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-17",
+                "amount_minor": -2000,
+                "description": "Bus ticket",
+            },
             cookies={"session": cookie},
         )
 
@@ -600,7 +670,12 @@ class TestRulesApply:
 
         resp = await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "starbucks", "match_type": "contains", "category_id": category_id, "priority": 10},
+            json={
+                "pattern": "starbucks",
+                "match_type": "contains",
+                "category_id": category_id,
+                "priority": 10,
+            },
             cookies={"session": cookie},
         )
         assert resp.status_code == 201
@@ -608,14 +683,24 @@ class TestRulesApply:
         # Create account and transaction
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
 
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -5000, "description": "Starbucks coffee"},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -5000,
+                "description": "Starbucks coffee",
+            },
             cookies={"session": cookie},
         )
 
@@ -662,19 +747,34 @@ class TestRulesApply:
         # Create rules: uber -> transport (priority 10), uber eats -> food (priority 20)
         await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber", "match_type": "contains", "category_id": transport_id, "priority": 10},
+            json={
+                "pattern": "uber",
+                "match_type": "contains",
+                "category_id": transport_id,
+                "priority": 10,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/categories/rules",
-            json={"pattern": "uber eats", "match_type": "contains", "category_id": food_id, "priority": 20},
+            json={
+                "pattern": "uber eats",
+                "match_type": "contains",
+                "category_id": food_id,
+                "priority": 20,
+            },
             cookies={"session": cookie},
         )
 
         # Create account and transaction
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -682,7 +782,12 @@ class TestRulesApply:
         # "uber eats delivery" matches both, but uber eats (priority 20) should win
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -5000, "description": "uber eats delivery"},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -5000,
+                "description": "uber eats delivery",
+            },
             cookies={"session": cookie},
         )
 
@@ -701,9 +806,7 @@ class TestRulesApply:
         assert categorized[0]["category_id"] == food_id  # Higher priority wins
 
 
-async def _login_user(
-    client: AsyncClient, mailer: InMemoryMailer, email: str
-) -> str:
+async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
     mailer.clear()
     resp = await client.post("/api/auth/magic-link", json={"email": email})
     assert resp.status_code == 202
@@ -715,6 +818,7 @@ async def _login_user(
 
 def _extract_token(sent_email: SentEmail) -> str:
     import re
+
     content = sent_email.text or sent_email.html or ""
     match = re.search(r"token=([^&\s]+)", content)
     assert match, f"Token not found in email: {content[:200]}"

@@ -148,15 +148,23 @@ class AccountRepository:
         currency: str | None = None,
         opening_balance_minor: int | None = None,
     ) -> Account | None:
+        values: dict[str, str | int] = {}
+        if name is not None:
+            values["name"] = name
+        if type is not None:
+            values["type"] = type
+        if currency is not None:
+            values["currency"] = currency
+        if opening_balance_minor is not None:
+            values["opening_balance_minor"] = opening_balance_minor
+
+        if not values:
+            return await self.get_by_id(account_id, user_id)
+
         stmt = (
             update(Account)
             .where(Account.id == account_id, Account.user_id == user_id)
-            .values(
-                name=name,
-                type=type,
-                currency=currency,
-                opening_balance_minor=opening_balance_minor,
-            )
+            .values(**values)
             .returning(Account)
         )
         result = await self.session.execute(stmt)

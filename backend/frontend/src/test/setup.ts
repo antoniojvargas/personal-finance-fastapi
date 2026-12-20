@@ -1,3 +1,4 @@
+import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { server } from '../api/__mocks__';
 
 /**
@@ -7,7 +8,7 @@ import { server } from '../api/__mocks__';
 
 // Start MSW server before all tests
 beforeAll(async () => {
-  await server.listen({ onUnhandledRequest: 'error' });
+  await server.listen({ onUnhandledFrame: 'error' });
   // Verify MSW is intercepting fetch by making a test request
   try {
     const testResponse = await fetch('http://localhost/test-msw-ping');
@@ -15,7 +16,7 @@ beforeAll(async () => {
   } catch (e) {
     console.log('[MSW] Test fetch failed (expected if no handler):', (e as Error).message);
   }
-  console.log('[MSW] Server started, fetch is function:', typeof global.fetch === 'function');
+  console.log('[MSW] Server started, fetch is function:', typeof globalThis.fetch === 'function');
   // Test if fetch is actually intercepted
   try {
     const testResponse2 = await fetch('http://localhost/api/test');
@@ -54,7 +55,7 @@ class ResizeObserverMock {
   unobserve = vi.fn();
   disconnect = vi.fn();
 }
-global.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserver;
+globalThis.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserver;
 
 // Mock IntersectionObserver
 class IntersectionObserverMock {
@@ -62,4 +63,5 @@ class IntersectionObserverMock {
   unobserve = vi.fn();
   disconnect = vi.fn();
 }
-global.IntersectionObserver = IntersectionObserverMock as unknown as typeof IntersectionObserver;
+globalThis.IntersectionObserver =
+  IntersectionObserverMock as unknown as typeof IntersectionObserver;

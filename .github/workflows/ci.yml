@@ -1,0 +1,256 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev
+
+      - name: Run ruff check
+        working-directory: backend
+        run: uv run ruff check .
+
+      - name: Run ruff format check
+        working-directory: backend
+        run: uv run ruff format --check .
+
+      - name: Run mypy
+        working-directory: backend
+        run: uv run mypy .
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: backend/frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend lint
+        working-directory: backend/frontend
+        run: npm run lint
+
+      - name: Run frontend format check
+        working-directory: backend/frontend
+        run: npm run format:check
+
+      - name: Run frontend typecheck
+        working-directory: backend/frontend
+        run: npm run typecheck
+
+  backend-test:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: finance_test
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: finance_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U finance_test -d finance_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      TEST_DATABASE_URL: postgresql+asyncpg://finance_test:test_password@localhost:5432/finance_test
+      TEST_REDIS_URL: redis://localhost:6379/0
+      DATABASE_URL: postgresql+asyncpg://finance_test:test_password@localhost:5432/finance_test
+      REDIS_URL: redis://localhost:6379/0
+      SECRET_KEY: ci-test-secret-key-at-least-32-chars-long
+      SMTP_HOST: localhost
+      SMTP_PORT: "1025"
+      SMTP_USER: test
+      SMTP_PASSWORD: test
+      MAIL_FROM: noreply@test.local
+      FRONTEND_URL: http://localhost:5173
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev
+
+      - name: Run pytest with coverage
+        working-directory: backend
+        run: uv run pytest --cov=finance --cov-report=term-missing --cov-branch
+
+  frontend-test:
+    name: Frontend tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: backend/frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend tests with coverage
+        working-directory: backend/frontend
+        run: npm run test:coverage
+
+      - name: Build frontend
+        working-directory: backend/frontend
+        run: npm run build
+
+      - name: Check OpenAPI type drift
+        working-directory: backend/frontend
+        run: |
+          npm run generate:types
+          git diff --exit-code -- src/api/types.ts
+
+  audit:
+    name: Security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Export locked backend requirements
+        working-directory: backend
+        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+
+      - name: Run pip-audit on backend lockfile
+        working-directory: backend
+        run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --strict
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run npm audit (high+)
+        working-directory: backend/frontend
+        run: npm audit --audit-level=high
+
+  e2e:
+    name: E2E tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install E2E dependencies
+        working-directory: e2e
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Start E2E stack
+        run: docker compose -f docker-compose.e2e.yml up -d --build --wait
+
+      - name: Run Playwright E2E tests
+        working-directory: e2e
+        run: npm test
+
+      - name: Print E2E container logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.e2e.yml logs --tail=100
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7
+
+      - name: Tear down E2E stack
+        if: always()
+        run: docker compose -f docker-compose.e2e.yml down -v

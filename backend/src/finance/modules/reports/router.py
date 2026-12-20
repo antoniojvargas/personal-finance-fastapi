@@ -43,12 +43,12 @@ async def get_spending_report(
 ) -> SpendingReportResponse:
     """
     Get spending report grouped by category or month.
-    
+
     - **from**: Start date (YYYY-MM-DD), inclusive
     - **to**: End date (YYYY-MM-DD), inclusive
     - **group_by**: "category" or "month"
     - **currency**: Optional ISO 4217 currency filter (e.g., "EUR", "USD")
-    
+
     Returns spending grouped by category or month, separated by currency.
     Different currencies are never summed together.
     """
@@ -85,18 +85,16 @@ async def get_cashflow_report(
 ) -> CashflowReportResponse:
     """
     Get cashflow report for the last N months.
-    
+
     - **months**: Number of months to include (1-60)
     - **currency**: Optional ISO 4217 currency filter
     - **reference_date**: Reference date for month calculation (YYYY-MM-DD, for testing)
-    
+
     Returns cashflow per month, separated by currency.
     Different currencies are never summed together.
     """
     ref_date = date.fromisoformat(reference_date) if reference_date else None
-    months_data = await service.get_cashflow_report(
-        user.id, months, currency, ref_date
-    )
+    months_data = await service.get_cashflow_report(user.id, months, currency, ref_date)
 
     months_list = [
         CashflowMonth(

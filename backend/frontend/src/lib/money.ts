@@ -70,11 +70,7 @@ export function getDecimals(currency: string): number {
  * @param locale - BCP 47 locale tag (default: 'es-ES')
  * @returns Formatted string like "1.234,56 €" or "¥1,000"
  */
-export function formatMoney(
-  amountMinor: number,
-  currency: string,
-  locale = 'es-ES'
-): string {
+export function formatMoney(amountMinor: number, currency: string, locale = 'es-ES'): string {
   const normalizedCurrency = normalizeCurrency(currency);
   const decimals = getDecimals(normalizedCurrency);
 
@@ -244,7 +240,9 @@ export function addMoney(a: Money, b: Money): Money {
  */
 export function subtractMoney(a: Money, b: Money): Money {
   if (a.currency !== b.currency) {
-    throw new Error(`Cannot subtract Money with different currencies: ${a.currency} - ${b.currency}`);
+    throw new Error(
+      `Cannot subtract Money with different currencies: ${a.currency} - ${b.currency}`
+    );
   }
   return createMoney(a.amountMinor - b.amountMinor, a.currency);
 }
@@ -277,7 +275,7 @@ export function divideMoney(m: Money, divisor: number): Money {
     throw new Error('Cannot divide Money by zero');
   }
   // Banker's rounding (round half to even)
-  const result = Math.round(m.amountMinor / divisor * 1e10) / 1e10;
+  const result = Math.round((m.amountMinor / divisor) * 1e10) / 1e10;
   return createMoney(Math.round(result), m.currency);
 }
 
@@ -333,7 +331,11 @@ export function formatMoneyObject(m: Money, locale = 'es-ES'): string {
 /**
  * Parses string to Money object.
  */
-export function parseMoneyObject(text: string, currency: string | null = null, locale = 'es-ES'): Money {
+export function parseMoneyObject(
+  text: string,
+  currency: string | null = null,
+  locale = 'es-ES'
+): Money {
   const { amountMinor, currency: parsedCurrency } = parseMoney(text, currency, locale);
   return createMoney(amountMinor, parsedCurrency);
 }

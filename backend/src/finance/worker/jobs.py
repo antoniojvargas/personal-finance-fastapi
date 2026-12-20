@@ -19,6 +19,8 @@ from finance.core.config import get_settings
 from finance.core.logging import get_logger
 from finance.core.money import Money
 from finance.modules.accounts.models import Account
+from finance.modules.auth import models as auth_models  # noqa: F401
+from finance.modules.budgets import models as budgets_models  # noqa: F401
 from finance.modules.categories.models import Category, CategoryRule
 from finance.modules.categories.rule_engine import MatchResult, Rule, RuleEngine
 from finance.modules.imports.models import ImportJob, ImportStatus
@@ -47,6 +49,7 @@ async def close_redis_client() -> None:
     if _redis_client:
         await _redis_client.aclose()
         _redis_client = None
+
 
 # Global engine for worker (created once)
 _engine = None
@@ -702,9 +705,7 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             categories = await _get_user_categories(session, job.user_id)
 
             # Process rows in batches
-            errors = await _process_rows(
-                session, job, rows, currency, job.mapping, categories
-            )
+            errors = await _process_rows(session, job, rows, currency, job.mapping, categories)
 
             # Finalize job
             result = await _finalize_job(job, errors)

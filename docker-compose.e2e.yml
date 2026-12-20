@@ -63,9 +63,10 @@ services:
       SECRET_KEY: e2e-test-secret-key-not-for-production
       SMTP_HOST: mailpit-e2e
       SMTP_PORT: 1025
-      SMTP_USER: ""
-      SMTP_PASSWORD: ""
+      SMTP_USER: test
+      SMTP_PASSWORD: test
       MAIL_FROM: noreply@finance.local
+      MAILER_BACKEND: smtp
       FRONTEND_URL: http://localhost:5173
       IMPORT_UPLOAD_DIR: /data/uploads
     volumes:
@@ -104,9 +105,10 @@ services:
       SECRET_KEY: e2e-test-secret-key-not-for-production
       SMTP_HOST: mailpit-e2e
       SMTP_PORT: 1025
-      SMTP_USER: ""
-      SMTP_PASSWORD: ""
+      SMTP_USER: test
+      SMTP_PASSWORD: test
       MAIL_FROM: noreply@finance.local
+      MAILER_BACKEND: smtp
       FRONTEND_URL: http://localhost:5173
       IMPORT_UPLOAD_DIR: /data/uploads
     volumes:

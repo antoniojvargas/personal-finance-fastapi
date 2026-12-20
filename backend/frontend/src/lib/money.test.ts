@@ -17,7 +17,6 @@ import {
   moneyFromDict,
   formatMoneyObject,
   parseMoneyObject,
-  Money,
 } from './money';
 
 describe('money utilities', () => {
@@ -302,7 +301,7 @@ describe('money utilities', () => {
   describe('arithmetic properties', () => {
     const currencies = ['USD', 'EUR', 'JPY', 'KWD', 'GBP'] as const;
 
-    currencies.forEach((currency) => {
+    currencies.forEach(currency => {
       describe(currency, () => {
         it('addition is commutative', () => {
           const m1 = createMoney(1234, currency);
@@ -314,7 +313,9 @@ describe('money utilities', () => {
           const m1 = createMoney(1234, currency);
           const m2 = createMoney(567, currency);
           const m3 = createMoney(890, currency);
-          expect(addMoney(addMoney(m1, m2), m3).amountMinor).toBe(addMoney(m1, addMoney(m2, m3)).amountMinor);
+          expect(addMoney(addMoney(m1, m2), m3).amountMinor).toBe(
+            addMoney(m1, addMoney(m2, m3)).amountMinor
+          );
         });
 
         it('zero is additive identity', () => {

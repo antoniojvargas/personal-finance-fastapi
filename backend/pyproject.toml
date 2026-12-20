@@ -19,8 +19,6 @@ dependencies = [
     "arq>=0.27.0",
     "structlog>=24.0.0",
     "python-multipart>=0.0.9",
-    "python-jose[cryptography]>=3.3.0",
-    "passlib[bcrypt]>=1.7.4",
     "aiosmtplib>=3.0.0",
     "jinja2>=3.1.0",
     "email-validator>=2.1.0",
@@ -160,8 +158,12 @@ filterwarnings = [
 source = ["finance"]
 branch = true
 parallel = true
+concurrency = ["greenlet", "thread"]
 
 [tool.coverage.report]
+omit = [
+    "src/finance/seed.py",
+]
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",

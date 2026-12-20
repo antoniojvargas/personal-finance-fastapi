@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -12,7 +13,7 @@ from alembic import context
 # Add the project root to sys.path for imports
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# Import models for 'autogenerate' support (must be before config setup) 
+# Import models for 'autogenerate' support (must be before config setup)
 from finance.db.base import Base
 from finance.modules.accounts import models as accounts_models  # noqa: F401
 from finance.modules.auth import models as auth_models  # noqa: F401
@@ -24,6 +25,11 @@ from finance.modules.transactions import models as transactions_models  # noqa: 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+
+# Respect DATABASE_URL from environment when running via CLI (e.g. Docker/CI)
+database_url = os.environ.get("DATABASE_URL")
+if database_url and config.attributes.get("connection") is None:
+    config.set_main_option("sqlalchemy.url", database_url)
 
 target_metadata = Base.metadata
 
@@ -88,10 +94,10 @@ def run_autogenerate() -> None:
     # Convert async URL to sync for autogenerate (use psycopg2 dialect)
     if url.startswith("postgresql+asyncpg://"):
         url = url.replace("postgresql+asyncpg://", "postgresql+psycopg2://")
-    
+
     # Create a sync engine for autogenerate
     engine = create_engine(url, poolclass=pool.NullPool)
-    
+
     with engine.connect() as connection:
         context.configure(
             connection=connection,

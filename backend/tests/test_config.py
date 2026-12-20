@@ -13,12 +13,25 @@ class TestSettings:
         clear_settings_cache()
         # Clear relevant environment variables
         for key in [
-            "APP_ENV", "LOG_LEVEL", "DATABASE_URL", "DATABASE_URL_FILE",
-            "REDIS_URL", "REDIS_URL_FILE", "SECRET_KEY", "SECRET_KEY_FILE",
-            "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD",
-            "SMTP_PASSWORD_FILE", "MAIL_FROM", "FRONTEND_URL",
-            "MAGIC_LINK_TTL_MINUTES", "MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR",
-            "MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR", "SESSION_TTL_DAYS"
+            "APP_ENV",
+            "LOG_LEVEL",
+            "DATABASE_URL",
+            "DATABASE_URL_FILE",
+            "REDIS_URL",
+            "REDIS_URL_FILE",
+            "SECRET_KEY",
+            "SECRET_KEY_FILE",
+            "SMTP_HOST",
+            "SMTP_PORT",
+            "SMTP_USER",
+            "SMTP_PASSWORD",
+            "SMTP_PASSWORD_FILE",
+            "MAIL_FROM",
+            "FRONTEND_URL",
+            "MAGIC_LINK_TTL_MINUTES",
+            "MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR",
+            "MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR",
+            "SESSION_TTL_DAYS",
         ]:
             if key in os.environ:
                 del os.environ[key]

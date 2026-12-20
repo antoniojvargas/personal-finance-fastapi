@@ -24,20 +24,6 @@ def hash_session_id(session_id: str) -> str:
     return hashlib.sha256(session_id.encode()).hexdigest()
 
 
-def verify_password(password: str, password_hash: str) -> bool:
-    """Verify a password against its hash (placeholder for future use)."""
-    import bcrypt
-
-    return bcrypt.checkpw(password.encode(), password_hash.encode())
-
-
-def hash_password(password: str) -> str:
-    """Hash a password (placeholder for future use)."""
-    import bcrypt
-
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-
-
 class CSRFProtection:
     """CSRF protection for state-changing operations (if needed in future)."""
 

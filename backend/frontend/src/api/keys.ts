@@ -118,8 +118,12 @@ export const queryKeys = {
       group_by?: 'day' | 'week' | 'month' | 'category';
     }) => key('reports', 'income-expense', filters),
     /** Cash flow report */
-    cashFlow: (filters: { months?: number; currency?: string; date_from?: string; date_to?: string }) =>
-      key('reports', 'cash-flow', filters),
+    cashFlow: (filters: {
+      months?: number;
+      currency?: string;
+      date_from?: string;
+      date_to?: string;
+    }) => key('reports', 'cash-flow', filters),
     /** Net worth report */
     netWorth: (filters?: { date?: string }) => key('reports', 'net-worth', filters ?? {}),
   },
@@ -147,6 +151,7 @@ export const queryKeys = {
  * Type helper to infer query key types from the factory.
  * Usage: type MyQueryKey = QueryKeyFrom<typeof queryKeys.transactions.all>;
  */
+// eslint-disable-next-line no-unused-vars -- parameter name documents generic function signature
 export type QueryKeyFrom<T> = T extends (...args: unknown[]) => QueryKey ? ReturnType<T> : never;
 
 /**

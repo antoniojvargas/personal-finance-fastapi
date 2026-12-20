@@ -125,12 +125,24 @@ afterEach(() => {
 
 describe('computeReconnectDelay', () => {
   it('applies exponential backoff with jitter and caps at maxDelayMs', () => {
-    expect(computeReconnectDelay(0, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 0 })).toBe(500);
-    expect(computeReconnectDelay(0, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 1 })).toBe(1000);
-    expect(computeReconnectDelay(1, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 0.5 })).toBe(1500);
-    expect(computeReconnectDelay(2, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 1 })).toBe(4000);
-    expect(computeReconnectDelay(10, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 1 })).toBe(30_000);
-    expect(computeReconnectDelay(10, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 0 })).toBe(15_000);
+    expect(
+      computeReconnectDelay(0, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 0 })
+    ).toBe(500);
+    expect(
+      computeReconnectDelay(0, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 1 })
+    ).toBe(1000);
+    expect(
+      computeReconnectDelay(1, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 0.5 })
+    ).toBe(1500);
+    expect(
+      computeReconnectDelay(2, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 1 })
+    ).toBe(4000);
+    expect(
+      computeReconnectDelay(10, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 1 })
+    ).toBe(30_000);
+    expect(
+      computeReconnectDelay(10, { baseDelayMs: 1000, maxDelayMs: 30_000, random: () => 0 })
+    ).toBe(15_000);
   });
 });
 

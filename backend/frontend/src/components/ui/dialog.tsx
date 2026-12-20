@@ -112,6 +112,7 @@ export function Dialog({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || !open) return undefined;
+    const dialogElement = dialog;
 
     function handleCancel(event: Event) {
       event.preventDefault();
@@ -129,10 +130,10 @@ export function Dialog({
 
       if (event.key !== 'Tab') return;
 
-      const focusableElements = getFocusableElements(dialog);
+      const focusableElements = getFocusableElements(dialogElement);
       if (focusableElements.length === 0) {
         event.preventDefault();
-        dialog.focus();
+        dialogElement.focus();
         return;
       }
 
@@ -140,7 +141,7 @@ export function Dialog({
       const last = focusableElements[focusableElements.length - 1];
       const active = document.activeElement;
       const focusIsInside =
-        active instanceof HTMLElement && active !== dialog && dialog.contains(active);
+        active instanceof HTMLElement && active !== dialogElement && dialogElement.contains(active);
 
       if (event.shiftKey) {
         if (!focusIsInside || active === first) {

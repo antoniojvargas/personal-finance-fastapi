@@ -168,11 +168,18 @@ async def _seed_categories(session: AsyncSession, user: User) -> None:
         kind=CategoryKind.EXPENSE,
     )
 
-    session.add_all([
-        salary_cat, freelance_cat,
-        housing_cat, food_cat, transport_cat,
-        utilities_cat, entertainment_cat, health_cat,
-    ])
+    session.add_all(
+        [
+            salary_cat,
+            freelance_cat,
+            housing_cat,
+            food_cat,
+            transport_cat,
+            utilities_cat,
+            entertainment_cat,
+            health_cat,
+        ]
+    )
     await session.flush()
 
     # Create subcategories
@@ -260,14 +267,22 @@ async def _seed_categories(session: AsyncSession, user: User) -> None:
         parent_id=health_cat.id,
     )
 
-    session.add_all([
-        rent_cat, mortgage_cat,
-        groceries_cat, dining_cat,
-        fuel_cat, public_transport_cat,
-        electricity_cat, internet_cat,
-        streaming_cat, gym_cat,
-        pharmacy_cat, doctor_cat,
-    ])
+    session.add_all(
+        [
+            rent_cat,
+            mortgage_cat,
+            groceries_cat,
+            dining_cat,
+            fuel_cat,
+            public_transport_cat,
+            electricity_cat,
+            internet_cat,
+            streaming_cat,
+            gym_cat,
+            pharmacy_cat,
+            doctor_cat,
+        ]
+    )
     await session.flush()
 
     # Create categorization rules
@@ -638,7 +653,9 @@ async def _seed_transactions(session: AsyncSession, user: User) -> None:
             )
 
         # Savings transfer (monthly, end of month)
-        last_day = (current_date.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        last_day = (current_date.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(
+            days=1
+        )
         if current_date == last_day:
             add_txn(
                 checking,

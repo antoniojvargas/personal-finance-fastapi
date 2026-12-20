@@ -10,15 +10,14 @@ from finance.core.mail import InMemoryMailer, SentEmail
 
 def _extract_token(sent_email: SentEmail) -> str:
     import re
+
     content = sent_email.text or sent_email.html or ""
     match = re.search(r"token=([^&\s]+)", content)
     assert match, f"Token not found in email: {content[:200]}"
     return match.group(1)
 
 
-async def _login_user(
-    client: AsyncClient, mailer: InMemoryMailer, email: str
-) -> str:
+async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
     mailer.clear()
     resp = await client.post("/api/auth/magic-link", json={"email": email})
     assert resp.status_code == 202
@@ -219,7 +218,12 @@ class TestBudgetSpending:
         # Create account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -227,12 +231,24 @@ class TestBudgetSpending:
         # Add expense transactions
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-10", "amount_minor": -20000, "description": "Groceries", "category_id": category_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": -20000,
+                "description": "Groceries",
+                "category_id": category_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-20", "amount_minor": -15000, "description": "Dining", "category_id": category_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-20",
+                "amount_minor": -15000,
+                "description": "Dining",
+                "category_id": category_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -270,7 +286,12 @@ class TestBudgetSpending:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -278,14 +299,26 @@ class TestBudgetSpending:
         # Add income transaction (positive amount) - should NOT count as spent
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-10", "amount_minor": 50000, "description": "Salary", "category_id": category_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": 50000,
+                "description": "Salary",
+                "category_id": category_id,
+            },
             cookies={"session": cookie},
         )
 
         # Add expense transaction
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -20000, "description": "Groceries", "category_id": category_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -20000,
+                "description": "Groceries",
+                "category_id": category_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -311,7 +344,12 @@ class TestReports:
         # Create account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -334,17 +372,35 @@ class TestReports:
         # Add transactions
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-10", "amount_minor": -20000, "description": "Groceries", "category_id": food_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": -20000,
+                "description": "Groceries",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -10000, "description": "Bus", "category_id": transport_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -10000,
+                "description": "Bus",
+                "category_id": transport_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-20", "amount_minor": -5000, "description": "Dinner", "category_id": food_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-20",
+                "amount_minor": -5000,
+                "description": "Dinner",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -374,7 +430,12 @@ class TestReports:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -389,12 +450,24 @@ class TestReports:
         # Add transactions in different months
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-10", "amount_minor": -20000, "description": "Jan groceries", "category_id": food_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": -20000,
+                "description": "Jan groceries",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-02-10", "amount_minor": -15000, "description": "Feb groceries", "category_id": food_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-02-10",
+                "amount_minor": -15000,
+                "description": "Feb groceries",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -424,7 +497,12 @@ class TestReports:
         # Create EUR account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "EUR Account", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "EUR Account",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         eur_account_id = resp.json()["id"]
@@ -432,7 +510,12 @@ class TestReports:
         # Create USD account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "USD Account", "type": "checking", "currency": "USD", "opening_balance_minor": 50000},
+            json={
+                "name": "USD Account",
+                "type": "checking",
+                "currency": "USD",
+                "opening_balance_minor": 50000,
+            },
             cookies={"session": cookie},
         )
         usd_account_id = resp.json()["id"]
@@ -447,13 +530,25 @@ class TestReports:
         # EUR transaction
         await async_client.post(
             "/api/transactions",
-            json={"account_id": eur_account_id, "booked_on": "2024-01-10", "amount_minor": -20000, "description": "EUR groceries", "category_id": food_id},
+            json={
+                "account_id": eur_account_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": -20000,
+                "description": "EUR groceries",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
         # USD transaction
         await async_client.post(
             "/api/transactions",
-            json={"account_id": usd_account_id, "booked_on": "2024-01-15", "amount_minor": -10000, "description": "USD lunch", "category_id": food_id},
+            json={
+                "account_id": usd_account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -10000,
+                "description": "USD lunch",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -479,7 +574,12 @@ class TestReports:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -501,24 +601,48 @@ class TestReports:
         # January: income 50000, expense 20000
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-10", "amount_minor": 50000, "description": "Salary", "category_id": salary_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": 50000,
+                "description": "Salary",
+                "category_id": salary_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-01-15", "amount_minor": -20000, "description": "Groceries", "category_id": food_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -20000,
+                "description": "Groceries",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
         # February: income 50000, expense 30000
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-02-10", "amount_minor": 50000, "description": "Salary", "category_id": salary_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-02-10",
+                "amount_minor": 50000,
+                "description": "Salary",
+                "category_id": salary_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": account_id, "booked_on": "2024-02-15", "amount_minor": -30000, "description": "Rent", "category_id": food_id},
+            json={
+                "account_id": account_id,
+                "booked_on": "2024-02-15",
+                "amount_minor": -30000,
+                "description": "Rent",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -555,7 +679,12 @@ class TestReports:
         # EUR account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "EUR Acc", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "EUR Acc",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         eur_id = resp.json()["id"]
@@ -563,7 +692,12 @@ class TestReports:
         # USD account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "USD Acc", "type": "checking", "currency": "USD", "opening_balance_minor": 50000},
+            json={
+                "name": "USD Acc",
+                "type": "checking",
+                "currency": "USD",
+                "opening_balance_minor": 50000,
+            },
             cookies={"session": cookie},
         )
         usd_id = resp.json()["id"]
@@ -585,24 +719,48 @@ class TestReports:
         # EUR income and expense
         await async_client.post(
             "/api/transactions",
-            json={"account_id": eur_id, "booked_on": "2024-01-10", "amount_minor": 50000, "description": "EUR Salary", "category_id": salary_id},
+            json={
+                "account_id": eur_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": 50000,
+                "description": "EUR Salary",
+                "category_id": salary_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": eur_id, "booked_on": "2024-01-15", "amount_minor": -20000, "description": "EUR Groceries", "category_id": food_id},
+            json={
+                "account_id": eur_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -20000,
+                "description": "EUR Groceries",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
         # USD income and expense
         await async_client.post(
             "/api/transactions",
-            json={"account_id": usd_id, "booked_on": "2024-01-10", "amount_minor": 30000, "description": "USD Salary", "category_id": salary_id},
+            json={
+                "account_id": usd_id,
+                "booked_on": "2024-01-10",
+                "amount_minor": 30000,
+                "description": "USD Salary",
+                "category_id": salary_id,
+            },
             cookies={"session": cookie},
         )
         await async_client.post(
             "/api/transactions",
-            json={"account_id": usd_id, "booked_on": "2024-01-15", "amount_minor": -10000, "description": "USD Food", "category_id": food_id},
+            json={
+                "account_id": usd_id,
+                "booked_on": "2024-01-15",
+                "amount_minor": -10000,
+                "description": "USD Food",
+                "category_id": food_id,
+            },
             cookies={"session": cookie},
         )
 
@@ -637,7 +795,7 @@ class TestTimezoneEdgeCases:
         """
         Test budget spending calculation for a transaction on the last day
         of the month at 23:30 in a negative timezone (e.g., UTC-12).
-        
+
         The transaction date is stored as DATE (not datetime), so the time
         component doesn't exist in the DB. The test verifies that the
         budget correctly includes transactions on the last day of the month
@@ -663,7 +821,12 @@ class TestTimezoneEdgeCases:
         # Create account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -705,7 +868,12 @@ class TestTimezoneEdgeCases:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -767,7 +935,12 @@ class TestTimezoneEdgeCases:
 
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "Checking",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         account_id = resp.json()["id"]
@@ -836,7 +1009,12 @@ class TestBudgetReportCurrencySeparation:
         # Create EUR account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "EUR Acc", "type": "checking", "currency": "EUR", "opening_balance_minor": 100000},
+            json={
+                "name": "EUR Acc",
+                "type": "checking",
+                "currency": "EUR",
+                "opening_balance_minor": 100000,
+            },
             cookies={"session": cookie},
         )
         eur_acc = resp.json()["id"]
@@ -844,7 +1022,12 @@ class TestBudgetReportCurrencySeparation:
         # Create USD account
         resp = await async_client.post(
             "/api/accounts",
-            json={"name": "USD Acc", "type": "checking", "currency": "USD", "opening_balance_minor": 50000},
+            json={
+                "name": "USD Acc",
+                "type": "checking",
+                "currency": "USD",
+                "opening_balance_minor": 50000,
+            },
             cookies={"session": cookie},
         )
         usd_acc = resp.json()["id"]

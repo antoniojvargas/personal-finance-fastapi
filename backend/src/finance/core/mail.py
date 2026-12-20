@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -147,7 +148,7 @@ class InMemoryMailer:
         html = (
             f"<p>Hi,</p>"
             f"<p>Click the link below to sign in (expires in {ttl} minutes):</p>"
-            f"<p><a href=\"{verify_url}\">{verify_url}</a></p>"
+            f'<p><a href="{verify_url}">{verify_url}</a></p>'
             f"<p>If you didn't request this, ignore this email.</p>"
         )
 
@@ -174,6 +175,7 @@ class InMemoryMailer:
 @dataclass(frozen=True)
 class SentEmail:
     """Captured email for testing."""
+
     to: str
     subject: str
     text: str
@@ -182,6 +184,7 @@ class SentEmail:
 
 class MailError(Exception):
     """Email sending error."""
+
     pass
 
 
@@ -189,7 +192,8 @@ def create_mailer() -> Mailer:
     """Factory to create the appropriate mailer based on environment."""
     settings = get_settings()
 
-    if settings.app_env == "test":
+    use_smtp = os.environ.get("MAILER_BACKEND", "").lower() == "smtp"
+    if settings.app_env == "test" and not use_smtp:
         return InMemoryMailer()
 
     template_dir = Path(__file__).parent / "templates"

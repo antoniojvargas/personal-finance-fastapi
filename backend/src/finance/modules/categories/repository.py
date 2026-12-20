@@ -41,10 +41,21 @@ class CategoryRepository:
         kind: str | None = None,
         parent_id: UUID | None = None,
     ) -> Category | None:
+        values: dict[str, str | UUID] = {}
+        if name is not None:
+            values["name"] = name
+        if kind is not None:
+            values["kind"] = kind
+        if parent_id is not None:
+            values["parent_id"] = parent_id
+
+        if not values:
+            return await self.get_by_id(category_id, user_id)
+
         stmt = (
             update(Category)
             .where(Category.id == category_id, Category.user_id == user_id)
-            .values(name=name, kind=kind, parent_id=parent_id)
+            .values(**values)
             .returning(Category)
         )
         result = await self.session.execute(stmt)
@@ -132,14 +143,14 @@ class CategoryRepository:
     async def apply_rules(self, user_id: UUID) -> int:
         """
         Apply all user's rules to uncategorized transactions.
-        
+
         Returns the number of transactions that were categorized.
         """
         # Get all rules for the user, ordered by priority
         rules = await self.list_rules_by_user(user_id)
         if not rules:
             return 0
-        
+
         # Build rule engine
         rule_objects = [
             Rule(
@@ -152,18 +163,17 @@ class CategoryRepository:
             for r in rules
         ]
         engine = RuleEngine(rule_objects)
-        
+
         # Get all uncategorized transactions for the user
         stmt = select(Transaction).where(
-            Transaction.user_id == user_id,
-            Transaction.category_id.is_(None)
+            Transaction.user_id == user_id, Transaction.category_id.is_(None)
         )
         result = await self.session.execute(stmt)
         transactions = list(result.scalars().all())
-        
+
         if not transactions:
             return 0
-        
+
         # Apply rules to each transaction
         updated = 0
         for txn in transactions:
@@ -171,6 +181,6 @@ class CategoryRepository:
             if result.matched:
                 txn.category_id = UUID(result.category_id)
                 updated += 1
-        
+
         await self.session.flush()
         return updated

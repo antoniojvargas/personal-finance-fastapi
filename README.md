@@ -149,6 +149,58 @@ Specs incluidos en `e2e/tests/`:
 
 > **Nota**: La cobertura combinada (unit + integración) se exige en **80 % líneas y ramas** (`fail_under = 80` en `pyproject.toml`). El reporte HTML se genera en `backend/htmlcov/index.html`.
 
+### CI y protección de `main`
+
+El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre en cada `push` y `pull_request` hacia `main` con `permissions: contents: read`, `concurrency` (`cancel-in-progress: true`) y `timeout-minutes` por job:
+
+| Check requerido | Job | Qué valida |
+|---|---|---|
+| `Lint & Typecheck` | `lint` | `ruff check`, `ruff format --check`, `mypy`, `npm run lint`, `npm run format:check`, `npm run typecheck` |
+| `Backend tests` | `backend-test` | `pytest` con cobertura sobre servicios Postgres y Redis |
+| `Frontend tests & build` | `frontend-test` | `vitest` con cobertura, `npm run build` y deriva de tipos OpenAPI (`generate:types` + `git diff --exit-code`) |
+| `Security audit` | `audit` | `pip-audit` sobre `uv export` y `npm audit --audit-level=high` |
+| `E2E tests (Playwright)` | `e2e` | `docker-compose.e2e.yml up --wait`, suite Playwright, artefactos solo si falla y `down -v` siempre |
+
+#### Política de protección de la rama `main`
+
+- Exigir pull request antes de hacer merge (sin push directo a `main`).
+- Exigir que pasen todos los checks de CI (`strict: true` — rama actualizada con `main`).
+- Revisiones obligatorias en `0` (`required_approving_review_count: 0`) para flujo individual, manteniendo `dismiss_stale_reviews: true` (subir a `1` si se incorporan más colaboradores).
+- Resolver conversaciones pendientes antes del merge.
+- Prohibir *force pushes* y borrado de `main`.
+- No aplicar excepciones ni para administradores (`enforce_admins: true`).
+
+> **Estado actual:** **activa** en GitHub sobre la rama `main` (repositorio público).
+
+Comando `gh` utilizado para aplicarla:
+
+```bash
+gh api --method PUT repos/antoniojvargas/personal-finance-fastapi/branches/main/protection \
+  --input - <<'EOF'
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": [
+      "Lint & Typecheck",
+      "Backend tests",
+      "Frontend tests & build",
+      "Security audit",
+      "E2E tests (Playwright)"
+    ]
+  },
+  "enforce_admins": true,
+  "required_pull_request_reviews": {
+    "dismiss_stale_reviews": true,
+    "required_approving_review_count": 0
+  },
+  "required_conversation_resolution": true,
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+EOF
+```
+
 ### Variables de entorno principales
 
 Ver `.env.example` para la lista completa. Las obligatorias son:

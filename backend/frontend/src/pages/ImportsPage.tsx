@@ -1,4 +1,12 @@
-import { type ChangeEvent, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type DragEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getErrorMessage, isApiError } from '../api/client';
 import { queryKeys, ROOT_KEY } from '../api/keys';
@@ -274,7 +282,9 @@ export default function ImportsPage() {
   });
 
   const jobStatusQuery = useQuery({
-    queryKey: activeJobId ? queryKeys.imports.detail(activeJobId) : queryKeys.imports.detail('none'),
+    queryKey: activeJobId
+      ? queryKeys.imports.detail(activeJobId)
+      : queryKeys.imports.detail('none'),
     queryFn: () => api.get<ImportStatusResponse>(`/api/imports/${activeJobId}`),
     enabled: step === 3 && activeJobId !== null,
     refetchInterval: query => {
@@ -680,8 +690,11 @@ export default function ImportsPage() {
                   2. Confirma el mapeo de columnas
                 </h2>
                 <p className="text-sm text-ink-muted dark:text-ink-muted-dark">
-                  Archivo: <span className="font-medium text-ink dark:text-ink-dark">{selectedFile?.name}</span> ·{' '}
-                  {preview.headers.length} columnas · {preview.rows.length} filas en vista previa
+                  Archivo:{' '}
+                  <span className="font-medium text-ink dark:text-ink-dark">
+                    {selectedFile?.name}
+                  </span>{' '}
+                  · {preview.headers.length} columnas · {preview.rows.length} filas en vista previa
                 </p>
               </div>
             </div>
@@ -907,7 +920,8 @@ export default function ImportsPage() {
                   Vista previa del CSV
                 </h3>
                 <span className="text-xs text-ink-muted dark:text-ink-muted-dark">
-                  Mostrando {Math.min(preview.rows.length, 10)} de {preview.rows.length} filas de muestra
+                  Mostrando {Math.min(preview.rows.length, 10)} de {preview.rows.length} filas de
+                  muestra
                 </span>
               </div>
 
@@ -998,7 +1012,9 @@ export default function ImportsPage() {
                 disabled={createImportMutation.isPending || accounts.length === 0}
                 isLoading={createImportMutation.isPending}
               >
-                {createImportMutation.isPending ? 'Iniciando importación...' : 'Confirmar e importar'}
+                {createImportMutation.isPending
+                  ? 'Iniciando importación...'
+                  : 'Confirmar e importar'}
               </Button>
             </div>
           </div>
@@ -1086,7 +1102,10 @@ export default function ImportsPage() {
                       className="h-3 w-full overflow-hidden rounded-full bg-paper-muted dark:bg-paper-dark/80"
                     >
                       <div
-                        className={cn('h-full transition-all duration-300', activeStatusMeta.barClass)}
+                        className={cn(
+                          'h-full transition-all duration-300',
+                          activeStatusMeta.barClass
+                        )}
                         style={{ width: `${progressPercent}%` }}
                       />
                     </div>
@@ -1266,11 +1285,7 @@ export default function ImportsPage() {
 
       {toast && (
         <div className="fixed bottom-4 right-4 z-50">
-          <Toast
-            variant={toast.variant}
-            title={toast.title}
-            onDismiss={() => setToast(null)}
-          >
+          <Toast variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>
             {toast.message}
           </Toast>
         </div>

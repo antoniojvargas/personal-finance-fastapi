@@ -43,7 +43,11 @@ interface ParsedTransactionEvent {
  * - Direct format: { type: 'transaction.*', payload: { ... } }
  */
 export function extractTransactionEvent(message: RealtimeMessage): ParsedTransactionEvent | null {
-  if (isTransactionEventType(message.type)) {
+  if (
+    message.type === 'transaction.created' ||
+    message.type === 'transaction.updated' ||
+    message.type === 'transaction.deleted'
+  ) {
     const payload = message.payload;
     if (typeof payload.transaction_id === 'string') {
       return { eventType: message.type, payload };

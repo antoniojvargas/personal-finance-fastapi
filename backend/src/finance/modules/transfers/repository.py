@@ -127,22 +127,20 @@ class TransferRepository:
         base_stmt = (
             select(Transaction)
             .options(selectinload(Transaction.account))
-            .where(
-                Transaction.id.in_(
-                    select(from_subquery.c.id).where(from_subquery.c.rn == 1)
-                )
-            )
+            .where(Transaction.id.in_(select(from_subquery.c.id).where(from_subquery.c.rn == 1)))
         )
 
         if account_id:
             base_stmt = base_stmt.where(
                 (Transaction.account_id == account_id)
-                | (Transaction.transfer_id.in_(
-                    select(Transaction.transfer_id).where(
-                        Transaction.account_id == account_id,
-                        Transaction.user_id == user_id,
+                | (
+                    Transaction.transfer_id.in_(
+                        select(Transaction.transfer_id).where(
+                            Transaction.account_id == account_id,
+                            Transaction.user_id == user_id,
+                        )
                     )
-                ))
+                )
             )
         if category_id:
             base_stmt = base_stmt.where(Transaction.category_id == category_id)

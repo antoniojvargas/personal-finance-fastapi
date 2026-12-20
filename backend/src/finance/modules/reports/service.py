@@ -26,14 +26,14 @@ class ReportsService:
     ) -> list[dict]:
         """
         Get spending report grouped by category or month.
-        
+
         Args:
             user_id: User ID
             from_date: Start date (inclusive)
             to_date: End date (inclusive)
             group_by: "category" or "month"
             currency: Optional currency filter (ISO 4217)
-            
+
         Returns:
             List of dicts with group, amount_minor, count, currency
         """
@@ -55,19 +55,17 @@ class ReportsService:
     ) -> list[dict]:
         """
         Get cashflow report for the last N months.
-        
+
         Args:
             user_id: User ID
             months: Number of months to include (1-60)
             currency: Optional currency filter (ISO 4217)
             reference_date: Reference date for calculating months (defaults to today)
-            
+
         Returns:
             List of dicts with month, income_minor, expense_minor, net_minor, currency
         """
         if months < 1 or months > 60:
             raise ValidationError("months must be between 1 and 60")
 
-        return await self.repository.get_cashflow_report(
-            user_id, months, currency, reference_date
-        )
+        return await self.repository.get_cashflow_report(user_id, months, currency, reference_date)

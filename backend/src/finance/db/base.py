@@ -43,18 +43,14 @@ def generate_uuid7() -> uuid.UUID:
     version_byte = (7 << 4) | (random_bytes[0] >> 4)
     variant_byte = (0b10 << 6) | ((random_bytes[0] & 0x0F) << 2) | (random_bytes[1] >> 4)
 
-    uuid_bytes = (
-        timestamp_bytes
-        + bytes([version_byte, variant_byte])
-        + random_bytes[2:]
-    )
+    uuid_bytes = timestamp_bytes + bytes([version_byte, variant_byte]) + random_bytes[2:]
 
     return uuid.UUID(bytes=uuid_bytes)
 
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
-    
+
     @declared_attr.directive
     def __tablename__(cls) -> str:
         return cls.__name__.lower()
@@ -88,6 +84,7 @@ class TimestampMixin:
 
 class IDTimestampMixin(UUIDMixin, TimestampMixin):
     """Combined mixin for id, created_at, updated_at."""
+
     pass
 
 

@@ -30,9 +30,7 @@ def test_openapi_schema_matches_versioned() -> None:
     )
 
     if result.returncode != 0:
-        raise AssertionError(
-            f"Failed to generate OpenAPI schema: {result.stderr}"
-        )
+        raise AssertionError(f"Failed to generate OpenAPI schema: {result.stderr}")
 
     # Read both schemas
     with open(versioned_schema_path) as f:
@@ -66,9 +64,7 @@ def test_openapi_schema_matches_versioned() -> None:
         import uuid
 
         generated_path = Path(tempfile.gettempdir()) / f"openapi_generated_{uuid.uuid4().hex}.json"
-        generated_path.write_text(
-            json.dumps(generated_normalized, indent=2, sort_keys=True)
-        )
+        generated_path.write_text(json.dumps(generated_normalized, indent=2, sort_keys=True))
 
         raise AssertionError(
             f"Versioned OpenAPI schema at {versioned_schema_path} does not match "

@@ -28,7 +28,7 @@ class ReportsRepository:
     ) -> list[dict]:
         """
         Get spending report grouped by category or month.
-        
+
         Returns list of dicts with: group, amount_minor, count, currency
         """
         # Base query for expense transactions (negative amounts)
@@ -61,11 +61,12 @@ class ReportsRepository:
         # Group in Python (could be done in SQL but this is more flexible for mixed currencies)
         def default_dict():
             return {"amount_minor": 0, "count": 0, "currency": ""}
+
         grouped: dict[tuple[str, str], dict] = defaultdict(default_dict)
 
         for txn in transactions:
             txn_currency = txn.account_currency or "UNKNOWN"
-            
+
             if group_by == "category":
                 group_key = (txn.category_name or "Uncategorized", txn_currency)
             else:  # month
@@ -103,14 +104,14 @@ class ReportsRepository:
     ) -> list[dict]:
         """
         Get cashflow report for the last N months.
-        
+
         Returns list of dicts with: month, income_minor, expense_minor, net_minor, currency
         """
 
         # Calculate date range
         ref = reference_date or date.today()
         start_date = date(ref.year, ref.month, 1)
-        
+
         # Go back N months
         for _ in range(months - 1):
             if start_date.month == 1:
@@ -160,7 +161,7 @@ class ReportsRepository:
         current = start_date
         for _ in range(months):
             month_str = current.strftime("%Y-%m")
-            
+
             # Get all currencies for this month
             month_currencies = set()
             for (m, c), _ in grouped.items():
@@ -181,25 +182,29 @@ class ReportsRepository:
     ) -> list[dict]:
         """Build result entries for a single month."""
         if not currencies:
-            return [{
-                "month": month_str,
-                "income_minor": 0,
-                "expense_minor": 0,
-                "net_minor": 0,
-                "currency": "EUR",
-            }]
-        
+            return [
+                {
+                    "month": month_str,
+                    "income_minor": 0,
+                    "expense_minor": 0,
+                    "net_minor": 0,
+                    "currency": "EUR",
+                }
+            ]
+
         result = []
         for curr in sorted(currencies):
             key = (month_str, curr)
             v = grouped[key]
-            result.append({
-                "month": month_str,
-                "income_minor": v["income_minor"],
-                "expense_minor": v["expense_minor"],
-                "net_minor": v["income_minor"] - v["expense_minor"],
-                "currency": curr,
-            })
+            result.append(
+                {
+                    "month": month_str,
+                    "income_minor": v["income_minor"],
+                    "expense_minor": v["expense_minor"],
+                    "net_minor": v["income_minor"] - v["expense_minor"],
+                    "currency": curr,
+                }
+            )
         return result
 
     def _next_month(self, d: date) -> date:
