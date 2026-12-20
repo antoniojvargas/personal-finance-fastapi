@@ -2,10 +2,12 @@ import { act, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { server } from '../../api/__mocks__';
+import { ROOT_KEY } from '../../api/keys';
 import { queryClient } from '../../api/queryClient';
 import type { components } from '../../api/types';
+import { resetRealtimeManager, setRealtimeWebSocketFactory } from '../../hooks/useRealtime';
 import ImportsPage from '../ImportsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -101,8 +103,25 @@ function makeJob(overrides: Partial<ImportStatusResponse> = {}): ImportStatusRes
   };
 }
 
+class SilentDisconnectedWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  readyState = SilentDisconnectedWebSocket.CLOSED;
+  onopen: WebSocket['onopen'] = null;
+  onmessage: WebSocket['onmessage'] = null;
+  onerror: WebSocket['onerror'] = null;
+  onclose: WebSocket['onclose'] = null;
+  close() {
+    this.readyState = SilentDisconnectedWebSocket.CLOSED;
+  }
+}
+
 beforeEach(() => {
   queryClient.clear();
+  resetRealtimeManager();
+  setRealtimeWebSocketFactory(() => new SilentDisconnectedWebSocket() as unknown as WebSocket);
 });
 
 afterEach(() => {
@@ -112,6 +131,8 @@ afterEach(() => {
     });
     container.remove();
   }
+  resetRealtimeManager();
+  vi.restoreAllMocks();
 });
 
 describe('ImportsPage', () => {
@@ -450,5 +471,166 @@ describe('ImportsPage', () => {
         credit: 'Abono',
       });
     });
+  });
+
+  it('updates progress bar aria-valuenow via WebSocket and invalidates transactions queries on completion', async () => {
+    class MockImportWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      static latest: MockImportWebSocket | null = null;
+
+      readyState = MockImportWebSocket.CONNECTING;
+      onopen: WebSocket['onopen'] = null;
+      onmessage: WebSocket['onmessage'] = null;
+      onerror: WebSocket['onerror'] = null;
+      onclose: WebSocket['onclose'] = null;
+
+      constructor() {
+        MockImportWebSocket.latest = this;
+      }
+
+      open() {
+        this.readyState = MockImportWebSocket.OPEN;
+        this.onopen?.call(this as unknown as WebSocket, new Event('open'));
+      }
+
+      emit(payload: unknown) {
+        this.onmessage?.call(
+          this as unknown as WebSocket,
+          new MessageEvent('message', { data: JSON.stringify(payload) })
+        );
+      }
+
+      close() {
+        this.readyState = MockImportWebSocket.CLOSED;
+        this.onclose?.call(this as unknown as WebSocket, new CloseEvent('close', { code: 1000 }));
+      }
+    }
+
+    setRealtimeWebSocketFactory(() => new MockImportWebSocket() as unknown as WebSocket);
+
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      server.use(
+        http.get('http://localhost/api/accounts', () =>
+          HttpResponse.json({
+            accounts: [
+              {
+                id: '1',
+                user_id: 'user-1',
+                name: 'Checking',
+                type: 'checking',
+                currency: 'EUR',
+                opening_balance_minor: 100000,
+                current_balance_minor: 100000,
+                archived_at: null,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              },
+            ],
+            next_cursor: null,
+          })
+        ),
+        http.get('http://localhost/api/imports', () => HttpResponse.json([])),
+        http.post('http://localhost/api/imports/preview', () =>
+          HttpResponse.json({
+            headers: ['Fecha', 'Concepto', 'Importe'],
+            rows: [['2026-01-10', 'Salario', '1500.00']],
+            suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+          })
+        ),
+        http.post('http://localhost/api/imports', () =>
+          HttpResponse.json({ import_id: 'job-ws-1', status: 'pending' }, { status: 202 })
+        ),
+        http.get('http://localhost/api/imports/job-ws-1', () =>
+          HttpResponse.json(
+            makeJob({
+              id: 'job-ws-1',
+              status: 'pending',
+              total: 10,
+              processed: 0,
+              inserted: 0,
+              duplicates: 0,
+            })
+          )
+        )
+      );
+
+      const container = renderPage();
+
+      const fileInput = container.querySelector<HTMLInputElement>('#csv-file-input')!;
+      selectCsvFile(
+        fileInput,
+        new File(['Fecha,Concepto,Importe\n2026-01-10,Salario,1500.00'], 'ws.csv', {
+          type: 'text/csv',
+        })
+      );
+
+      await click(findButton(container, 'Continuar a vista previa')!);
+      await waitFor(() => {
+        expect(container.textContent).toContain('2. Confirma el mapeo de columnas');
+      });
+
+      await click(findButton(container, 'Confirmar e importar')!);
+      await waitFor(() => {
+        expect(container.textContent).toContain('3. Progreso de la importación');
+        expect(MockImportWebSocket.latest).not.toBeNull();
+      });
+
+      act(() => {
+        MockImportWebSocket.latest!.open();
+      });
+
+      await waitFor(() => {
+        expect(container.textContent).toContain('En vivo');
+      });
+
+      act(() => {
+        MockImportWebSocket.latest!.emit({
+          type: 'import_progress',
+          payload: {
+            job_id: 'job-ws-1',
+            status: 'running',
+            total: 10,
+            processed: 4,
+            inserted: 4,
+            duplicates: 0,
+            errors_count: 0,
+          },
+        });
+      });
+
+      await waitFor(() => {
+        const progressBar = container.querySelector('[role="progressbar"]');
+        expect(progressBar?.getAttribute('aria-valuenow')).toBe('40');
+        expect(container.textContent).toContain('4 / 10');
+      });
+
+      act(() => {
+        MockImportWebSocket.latest!.emit({
+          type: 'import_progress',
+          payload: {
+            job_id: 'job-ws-1',
+            status: 'done',
+            total: 10,
+            processed: 10,
+            inserted: 9,
+            duplicates: 1,
+            errors_count: 0,
+          },
+        });
+      });
+
+      await waitFor(() => {
+        const progressBar = container.querySelector('[role="progressbar"]');
+        expect(progressBar?.getAttribute('aria-valuenow')).toBe('100');
+        expect(container.textContent).toContain('Completado');
+      });
+
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: [...ROOT_KEY, 'transactions'],
+      });
   });
 });

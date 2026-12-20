@@ -1,9 +1,14 @@
-import { type ChangeEvent, type DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryKeys } from '../api/keys';
+import { queryKeys, ROOT_KEY } from '../api/keys';
 import type { components } from '../api/types';
 import { Button, EmptyState, Skeleton, Toast, type ToastVariant } from '../components/ui';
+import {
+  useRealtime,
+  type ImportProgressPayload,
+  type RealtimeMessage,
+} from '../hooks/useRealtime';
 import { cn } from '../lib/cn';
 
 type Account = components['schemas']['AccountOut'];
@@ -183,7 +188,9 @@ function validateMapping(
   return null;
 }
 
-function getProgressPercent(job: ImportStatusResponse | undefined): number {
+function getProgressPercent(
+  job: { status: string; total: number; processed: number } | null | undefined
+): number {
   if (!job) return 0;
   if (job.total > 0) {
     return Math.min(100, Math.round((job.processed / job.total) * 100));
@@ -216,7 +223,43 @@ export default function ImportsPage() {
 
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeFileName, setActiveFileName] = useState<string | null>(null);
+  const [liveProgress, setLiveProgress] = useState<ImportProgressPayload | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  const handleRealtimeMessage = useCallback(
+    (message: RealtimeMessage) => {
+      if (message.type !== 'import_progress' || !activeJobId) return;
+      const payload = message.payload;
+      if (payload.job_id !== activeJobId) return;
+
+      setLiveProgress(payload);
+
+      queryClient.setQueryData<ImportStatusResponse | undefined>(
+        queryKeys.imports.detail(activeJobId),
+        previous =>
+          previous
+            ? {
+                ...previous,
+                status: payload.status,
+                total: payload.total,
+                processed: payload.processed,
+                inserted: payload.inserted,
+                duplicates: payload.duplicates,
+              }
+            : previous
+      );
+
+      if (TERMINAL_STATUSES.has(payload.status)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.imports.detail(activeJobId) });
+      }
+    },
+    [activeJobId, queryClient]
+  );
+
+  const { status: realtimeStatus } = useRealtime({
+    enabled: step === 3 && activeJobId !== null,
+    onMessage: handleRealtimeMessage,
+  });
 
   const accountsQuery = useQuery({
     queryKey: queryKeys.accounts.all({ include_archived: false }),
@@ -239,6 +282,9 @@ export default function ImportsPage() {
       if (status && TERMINAL_STATUSES.has(status)) {
         return false;
       }
+      if (realtimeStatus === 'connected') {
+        return false;
+      }
       return 1000;
     },
   });
@@ -259,18 +305,21 @@ export default function ImportsPage() {
   const effectiveAccountId = accountId || accounts[0]?.id || '';
 
   const activeJob = jobStatusQuery.data;
+  const activeLiveProgress =
+    liveProgress && activeJobId && liveProgress.job_id === activeJobId ? liveProgress : null;
+  const effectiveJobStatus = activeLiveProgress?.status ?? activeJob?.status ?? 'pending';
 
   useEffect(() => {
-    if (!activeJob || !TERMINAL_STATUSES.has(activeJob.status)) return;
-    if (completedJobsRef.current.has(activeJob.id)) return;
+    if (!activeJobId || !TERMINAL_STATUSES.has(effectiveJobStatus)) return;
+    if (completedJobsRef.current.has(activeJobId)) return;
 
-    completedJobsRef.current.add(activeJob.id);
+    completedJobsRef.current.add(activeJobId);
     void queryClient.invalidateQueries({ queryKey: queryKeys.imports.all() });
-    if (activeJob.status === 'done') {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.infiniteAll() });
+    void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'transactions'] });
+    if (effectiveJobStatus === 'done') {
       void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
     }
-  }, [activeJob, queryClient]);
+  }, [activeJobId, effectiveJobStatus, queryClient]);
 
   const previewMutation = useMutation({
     mutationFn: async (file: File) => {
@@ -307,6 +356,7 @@ export default function ImportsPage() {
       return api.postForm<ImportCreateResponse>('/api/imports', formData);
     },
     onSuccess: (data, variables) => {
+      setLiveProgress(null);
       setActiveJobId(data.import_id);
       setActiveFileName(variables.file.name);
       setStep(3);
@@ -412,12 +462,14 @@ export default function ImportsPage() {
     setMappingError(null);
     setActiveJobId(null);
     setActiveFileName(null);
+    setLiveProgress(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   }
 
   function handleInspectJob(job: ImportStatusResponse) {
+    setLiveProgress(null);
     setActiveJobId(job.id);
     setActiveFileName(extractFilename(job.file_path));
     setStep(3);
@@ -425,8 +477,27 @@ export default function ImportsPage() {
 
   const imports = importsQuery.data ?? [];
   const jobErrors = activeJob ? Object.entries(activeJob.errors) : [];
-  const progressPercent = getProgressPercent(activeJob);
-  const activeStatusMeta = getStatusMeta(activeJob?.status ?? 'pending');
+  const displayMetrics = activeLiveProgress
+    ? {
+        status: activeLiveProgress.status,
+        total: activeLiveProgress.total,
+        processed: activeLiveProgress.processed,
+        inserted: activeLiveProgress.inserted,
+        duplicates: activeLiveProgress.duplicates,
+        errorsCount: Math.max(activeLiveProgress.errors_count, jobErrors.length),
+      }
+    : activeJob
+      ? {
+          status: activeJob.status,
+          total: activeJob.total,
+          processed: activeJob.processed,
+          inserted: activeJob.inserted,
+          duplicates: activeJob.duplicates,
+          errorsCount: jobErrors.length,
+        }
+      : null;
+  const progressPercent = getProgressPercent(displayMetrics);
+  const activeStatusMeta = getStatusMeta(displayMetrics?.status ?? 'pending');
 
   return (
     <div className="space-y-6">
@@ -948,17 +1019,30 @@ export default function ImportsPage() {
                     : ''}
                 </p>
               </div>
-              <span
-                className={cn(
-                  'inline-flex w-fit items-center rounded-full px-3 py-1 text-xs font-semibold',
-                  activeStatusMeta.badgeClass
+              <div className="flex items-center gap-2">
+                {realtimeStatus === 'connected' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-mint-light/60 px-2.5 py-1 text-xs font-medium text-mint dark:bg-mint-dark/20 dark:text-mint-dark-mode">
+                    <span className="h-1.5 w-1.5 rounded-full bg-mint" aria-hidden="true" />
+                    En vivo
+                  </span>
                 )}
-              >
-                {activeStatusMeta.label}
-              </span>
+                {realtimeStatus === 'reconnecting' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-light/60 px-2.5 py-1 text-xs font-medium text-amber dark:bg-amber-dark/20 dark:text-amber-dark-mode">
+                    Reconectando...
+                  </span>
+                )}
+                <span
+                  className={cn(
+                    'inline-flex w-fit items-center rounded-full px-3 py-1 text-xs font-semibold',
+                    activeStatusMeta.badgeClass
+                  )}
+                >
+                  {activeStatusMeta.label}
+                </span>
+              </div>
             </div>
 
-            {jobStatusQuery.isLoading && !activeJob ? (
+            {jobStatusQuery.isLoading && !displayMetrics ? (
               <div className="space-y-3" aria-busy="true">
                 <Skeleton variant="text" className="h-3 w-full" />
                 <div className="grid gap-3 sm:grid-cols-4">
@@ -968,7 +1052,7 @@ export default function ImportsPage() {
                   <Skeleton variant="rectangular" className="h-20" />
                 </div>
               </div>
-            ) : jobStatusQuery.isError ? (
+            ) : jobStatusQuery.isError && !displayMetrics ? (
               <div role="alert" className="rounded-lg border border-coral/30 bg-coral-light/10 p-4">
                 <p className="text-sm text-coral dark:text-coral-dark-mode">
                   {isApiError(jobStatusQuery.error)
@@ -977,15 +1061,15 @@ export default function ImportsPage() {
                 </p>
               </div>
             ) : (
-              activeJob && (
+              displayMetrics && (
                 <>
                   {/* Progress Bar */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-ink-muted dark:text-ink-muted-dark">
-                        {activeJob.status === 'done'
+                        {displayMetrics.status === 'done'
                           ? 'Importación finalizada'
-                          : activeJob.status === 'failed'
+                          : displayMetrics.status === 'failed'
                             ? 'La importación terminó con errores'
                             : 'Procesando transacciones...'}
                       </span>
@@ -1015,7 +1099,7 @@ export default function ImportsPage() {
                         Procesadas
                       </p>
                       <p className="mt-1 font-mono text-2xl font-semibold text-ink dark:text-ink-dark">
-                        {activeJob.processed} / {activeJob.total}
+                        {displayMetrics.processed} / {displayMetrics.total}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border bg-paper-muted/30 p-4 dark:border-border-dark dark:bg-paper-dark/40">
@@ -1023,7 +1107,7 @@ export default function ImportsPage() {
                         Insertadas
                       </p>
                       <p className="mt-1 font-mono text-2xl font-semibold text-mint dark:text-mint-dark-mode">
-                        {activeJob.inserted}
+                        {displayMetrics.inserted}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border bg-paper-muted/30 p-4 dark:border-border-dark dark:bg-paper-dark/40">
@@ -1031,7 +1115,7 @@ export default function ImportsPage() {
                         Duplicadas
                       </p>
                       <p className="mt-1 font-mono text-2xl font-semibold text-amber dark:text-amber-dark-mode">
-                        {activeJob.duplicates}
+                        {displayMetrics.duplicates}
                       </p>
                     </div>
                     <div className="rounded-lg border border-border bg-paper-muted/30 p-4 dark:border-border-dark dark:bg-paper-dark/40">
@@ -1039,7 +1123,7 @@ export default function ImportsPage() {
                         Errores
                       </p>
                       <p className="mt-1 font-mono text-2xl font-semibold text-coral dark:text-coral-dark-mode">
-                        {jobErrors.length}
+                        {displayMetrics.errorsCount}
                       </p>
                     </div>
                   </div>
