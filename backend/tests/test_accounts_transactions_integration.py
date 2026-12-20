@@ -436,3 +436,101 @@ class TestBudgetsAndCategoriesCRUD:
         assert (
             await async_client.delete(f"/api/categories/{missing_id}", cookies=cookies)
         ).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_edge_cases_for_accounts_categories_and_transactions(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+    ) -> None:
+        cookie = await _login_user(async_client, in_memory_mailer, "edge@test.com")
+        cookies = {"session": cookie}
+
+        acc = (
+            await async_client.post(
+                "/api/accounts",
+                json={
+                    "name": "Edge Account",
+                    "type": "checking",
+                    "currency": "EUR",
+                    "opening_balance_minor": 0,
+                },
+                cookies=cookies,
+            )
+        ).json()
+        acc_id = acc["id"]
+
+        # No-op partial updates keep existing values
+        assert (
+            await async_client.patch(f"/api/accounts/{acc_id}", json={}, cookies=cookies)
+        ).status_code == 200
+        assert (
+            await async_client.patch(
+                f"/api/accounts/{acc_id}",
+                json={"type": "savings", "currency": "USD"},
+                cookies=cookies,
+            )
+        ).json()["currency"] == "USD"
+
+        cat = (
+            await async_client.post(
+                "/api/categories",
+                json={"name": "Edge Cat", "kind": "expense"},
+                cookies=cookies,
+            )
+        ).json()
+        cat_id = cat["id"]
+        assert (
+            await async_client.patch(f"/api/categories/{cat_id}", json={}, cookies=cookies)
+        ).status_code == 200
+        assert (
+            await async_client.patch(
+                f"/api/categories/{cat_id}",
+                json={"kind": "income"},
+                cookies=cookies,
+            )
+        ).json()["kind"] == "income"
+
+        # Invalid references return 404
+        missing_id = str(uuid4())
+        assert (
+            await async_client.post(
+                "/api/transactions",
+                json={
+                    "account_id": missing_id,
+                    "booked_on": "2026-01-10",
+                    "amount_minor": -100,
+                    "description": "Missing account",
+                },
+                cookies=cookies,
+            )
+        ).status_code == 404
+        assert (
+            await async_client.post(
+                "/api/transactions",
+                json={
+                    "account_id": acc_id,
+                    "booked_on": "2026-01-10",
+                    "amount_minor": -100,
+                    "description": "Missing category",
+                    "category_id": missing_id,
+                },
+                cookies=cookies,
+            )
+        ).status_code == 404
+        # Empty partial transaction update keeps existing row
+        txn = (
+            await async_client.post(
+                "/api/transactions",
+                json={
+                    "account_id": acc_id,
+                    "booked_on": "2026-01-10",
+                    "amount_minor": -500,
+                    "description": "No-op txn",
+                },
+                cookies=cookies,
+            )
+        ).json()
+        assert (
+            await async_client.patch(f"/api/transactions/{txn['id']}", json={}, cookies=cookies)
+        ).status_code == 200
