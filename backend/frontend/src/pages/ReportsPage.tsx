@@ -1,355 +1,517 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../api/client';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { api, getErrorMessage, isApiError } from '../api/client';
 import { queryKeys } from '../api/keys';
+import type { components } from '../api/types';
+import { EmptyState, Skeleton } from '../components/ui';
+import { cn } from '../lib/cn';
+import { formatMoney } from '../lib/money';
+import {
+  transformCashflowByCurrency,
+  transformSpendingByCurrency,
+  type CurrencyCashflowGroup,
+  type CurrencySpendingGroup,
+} from '../lib/report-transforms';
 
-interface IncomeExpenseData {
-  period: string;
-  income: number;
-  expense: number;
-  net: number;
+type SpendingReportResponse = components['schemas']['SpendingReportResponse'];
+type CashflowReportResponse = components['schemas']['CashflowReportResponse'];
+
+const CASHFLOW_MONTH_OPTIONS = [3, 6, 12, 24] as const;
+
+function getDefaultDateFrom(): string {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), 1);
+  return start.toISOString().slice(0, 10);
 }
 
-interface CashFlowData {
-  date: string;
-  income: number;
-  expense: number;
-  balance: number;
+function getDefaultDateTo(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
-interface NetWorthData {
-  date: string;
-  assets: number;
-  liabilities: number;
-  net_worth: number;
+function formatTooltipCurrency(value: unknown, currency: string): string {
+  const numeric = typeof value === 'number' ? value : Number(value ?? 0);
+  if (Number.isNaN(numeric)) return String(value ?? '');
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency,
+  }).format(numeric);
+}
+
+function SpendingCurrencySection({ group }: { group: CurrencySpendingGroup }) {
+  const chartHeight = Math.max(220, group.items.length * 44);
+
+  return (
+    <div
+      data-testid={`spending-currency-${group.currency}`}
+      className="space-y-4 rounded-xl border border-border bg-paper p-5 dark:border-border-dark dark:bg-paper-dark"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h3 className="text-base font-semibold text-ink dark:text-ink-dark">
+            Gasto por categoría
+          </h3>
+          <span className="inline-flex rounded-full bg-sky-light px-2.5 py-0.5 text-xs font-semibold text-sky dark:bg-sky-dark/20 dark:text-sky-dark-mode">
+            {group.currency}
+          </span>
+        </div>
+        <p className="text-sm text-ink-muted dark:text-ink-muted-dark">
+          Total:{' '}
+          <span className="font-mono font-semibold tabular-nums text-coral dark:text-coral-dark-mode">
+            {formatMoney(group.totalMinor, group.currency)}
+          </span>
+        </p>
+      </div>
+
+      {/* Horizontal bar chart (never a pie chart) */}
+      <div
+        role="img"
+        aria-label={`Gráfico de barras horizontales de gasto por categoría en ${group.currency}`}
+        className="w-full"
+        style={{ height: chartHeight }}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart
+            layout="vertical"
+            data={group.items}
+            margin={{ top: 8, right: 24, left: 16, bottom: 8 }}
+          >
+            <CartesianGrid strokeDasharray="3 3" horizontal={false} opacity={0.3} />
+            <XAxis
+              type="number"
+              tickFormatter={value => formatTooltipCurrency(value, group.currency)}
+              tick={{ fontSize: 12 }}
+            />
+            <YAxis type="category" dataKey="category" width={120} tick={{ fontSize: 12 }} />
+            <Tooltip
+              formatter={value => [formatTooltipCurrency(value, group.currency), 'Gasto']}
+            />
+            <Bar
+              dataKey="amountMajor"
+              name="Gasto"
+              fill="var(--color-coral, #ef4444)"
+              radius={[0, 4, 4, 0]}
+            />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Textual table alternative */}
+      <div className="overflow-x-auto rounded-lg border border-border dark:border-border-dark">
+        <table
+          className="w-full text-sm"
+          aria-label={`Detalle textual de gasto por categoría en ${group.currency}`}
+        >
+          <thead className="bg-paper-muted/40 dark:bg-paper-dark/60">
+            <tr>
+              <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Categoría
+              </th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Movimientos
+              </th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Importe ({group.currency})
+              </th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                % del total
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border dark:divide-border-dark">
+            {group.items.map(item => (
+              <tr key={`${group.currency}-${item.category}`}>
+                <td className="px-4 py-2.5 font-medium text-ink dark:text-ink-dark">
+                  {item.category}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-muted dark:text-ink-muted-dark">
+                  {item.count}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink dark:text-ink-dark">
+                  {formatMoney(item.amountMinor, group.currency)}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-muted dark:text-ink-muted-dark">
+                  {item.sharePercent.toFixed(1)}%
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
+  return (
+    <div
+      data-testid={`cashflow-currency-${group.currency}`}
+      className="space-y-4 rounded-xl border border-border bg-paper p-5 dark:border-border-dark dark:bg-paper-dark"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h3 className="text-base font-semibold text-ink dark:text-ink-dark">
+            Flujo de caja mensual
+          </h3>
+          <span className="inline-flex rounded-full bg-sky-light px-2.5 py-0.5 text-xs font-semibold text-sky dark:bg-sky-dark/20 dark:text-sky-dark-mode">
+            {group.currency}
+          </span>
+        </div>
+      </div>
+
+      {/* Per-currency summary */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border border-border bg-paper-muted/30 p-3 dark:border-border-dark dark:bg-paper-dark/40">
+          <p className="text-xs text-ink-muted dark:text-ink-muted-dark">Ingresos</p>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-mint dark:text-mint-dark-mode">
+            {formatMoney(group.totalIncomeMinor, group.currency)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-paper-muted/30 p-3 dark:border-border-dark dark:bg-paper-dark/40">
+          <p className="text-xs text-ink-muted dark:text-ink-muted-dark">Gastos</p>
+          <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-coral dark:text-coral-dark-mode">
+            {formatMoney(group.totalExpenseMinor, group.currency)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-paper-muted/30 p-3 dark:border-border-dark dark:bg-paper-dark/40">
+          <p className="text-xs text-ink-muted dark:text-ink-muted-dark">Flujo neto</p>
+          <p
+            className={cn(
+              'mt-1 font-mono text-lg font-semibold tabular-nums',
+              group.totalNetMinor >= 0
+                ? 'text-mint dark:text-mint-dark-mode'
+                : 'text-coral dark:text-coral-dark-mode'
+            )}
+          >
+            {formatMoney(group.totalNetMinor, group.currency)}
+          </p>
+        </div>
+      </div>
+
+      {/* ComposedChart: Income & Expense bars + Net line */}
+      <div
+        role="img"
+        aria-label={`Gráfico de flujo de caja mensual en ${group.currency}`}
+        className="h-72 w-full"
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={group.months} margin={{ top: 12, right: 20, left: 12, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
+            <XAxis dataKey="monthLabel" tick={{ fontSize: 12 }} />
+            <YAxis
+              tickFormatter={value => formatTooltipCurrency(value, group.currency)}
+              tick={{ fontSize: 12 }}
+            />
+            <Tooltip
+              formatter={(value, name) => [
+                formatTooltipCurrency(value, group.currency),
+                String(name),
+              ]}
+            />
+            <Legend />
+            <Bar
+              dataKey="incomeMajor"
+              name="Ingresos"
+              fill="var(--color-mint, #10b981)"
+              radius={[4, 4, 0, 0]}
+            />
+            <Bar
+              dataKey="expenseMajor"
+              name="Gastos"
+              fill="var(--color-coral, #ef4444)"
+              radius={[4, 4, 0, 0]}
+            />
+            <Line
+              type="monotone"
+              dataKey="netMajor"
+              name="Neto"
+              stroke="var(--color-sky, #0ea5e9)"
+              strokeWidth={2.5}
+              dot={{ r: 3 }}
+            />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Textual table alternative for cashflow */}
+      <div className="overflow-x-auto rounded-lg border border-border dark:border-border-dark">
+        <table
+          className="w-full text-sm"
+          aria-label={`Detalle mensual de flujo de caja en ${group.currency}`}
+        >
+          <thead className="bg-paper-muted/40 dark:bg-paper-dark/60">
+            <tr>
+              <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Mes
+              </th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Ingresos
+              </th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Gastos
+              </th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+                Neto
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border dark:divide-border-dark">
+            {group.months.map(row => (
+              <tr key={`${group.currency}-${row.month}`}>
+                <td className="px-4 py-2.5 font-medium text-ink dark:text-ink-dark">
+                  {row.month}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-mint dark:text-mint-dark-mode">
+                  {formatMoney(row.incomeMinor, group.currency)}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-coral dark:text-coral-dark-mode">
+                  {formatMoney(row.expenseMinor, group.currency)}
+                </td>
+                <td
+                  className={cn(
+                    'px-4 py-2.5 text-right font-mono font-semibold tabular-nums',
+                    row.netMinor >= 0
+                      ? 'text-mint dark:text-mint-dark-mode'
+                      : 'text-coral dark:text-coral-dark-mode'
+                  )}
+                >
+                  {formatMoney(row.netMinor, group.currency)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 /**
- * Reports Page - Financial reports and analytics.
+ * Reports Page - Spending by category (horizontal bars + textual table) and
+ * monthly cashflow (income/expense bars + net line), separated by currency.
  */
 export default function ReportsPage() {
-  const [dateFrom, setDateFrom] = useState(() => {
-    const d = new Date();
-    d.setDate(1);
-    return d.toISOString().slice(0, 10);
-  });
-  const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
-  const [groupBy, setGroupBy] = useState<'day' | 'week' | 'month' | 'category'>('month');
+  const [dateFrom, setDateFrom] = useState<string>(getDefaultDateFrom);
+  const [dateTo, setDateTo] = useState<string>(getDefaultDateTo);
+  const [months, setMonths] = useState<number>(12);
+  const [currencyFilter, setCurrencyFilter] = useState<string>('');
 
-  const { data: incomeExpense, isLoading: ieLoading } = useQuery({
-    queryKey: queryKeys.reports.incomeExpense({ date_from: dateFrom, date_to: dateTo, group_by: groupBy }),
-    queryFn: async () => {
-      const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, group_by: groupBy });
-      const response = await fetch(`/api/reports/income-expense?${params}`, { credentials: 'include' });
-      if (!response.ok) throw new Error('Failed to fetch');
-      return response.json() as Promise<IncomeExpenseData[]>;
-    },
+  const spendingQuery = useQuery({
+    queryKey: queryKeys.reports.spending({
+      from: dateFrom,
+      to: dateTo,
+      group_by: 'category',
+      currency: currencyFilter || undefined,
+    }),
+    queryFn: () =>
+      api.get<SpendingReportResponse>('/api/reports/spending', {
+        from: dateFrom,
+        to: dateTo,
+        group_by: 'category',
+        ...(currencyFilter ? { currency: currencyFilter } : {}),
+      }),
     staleTime: 30_000,
   });
 
-  const { data: cashFlow, isLoading: cfLoading } = useQuery({
-    queryKey: queryKeys.reports.cashFlow({ date_from: dateFrom, date_to: dateTo }),
-    queryFn: async () => {
-      const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
-      const response = await fetch(`/api/reports/cash-flow?${params}`, { credentials: 'include' });
-      if (!response.ok) throw new Error('Failed to fetch');
-      return response.json() as Promise<CashFlowData[]>;
-    },
+  const cashflowQuery = useQuery({
+    queryKey: queryKeys.reports.cashFlow({
+      months,
+      currency: currencyFilter || undefined,
+    }),
+    queryFn: () =>
+      api.get<CashflowReportResponse>('/api/reports/cashflow', {
+        months,
+        ...(currencyFilter ? { currency: currencyFilter } : {}),
+      }),
     staleTime: 30_000,
   });
 
-  const { data: netWorth, isLoading: nwLoading } = useQuery({
-    queryKey: queryKeys.reports.netWorth({ date: dateTo }),
-    queryFn: async () => {
-      const params = new URLSearchParams({ date: dateTo });
-      const response = await fetch(`/api/reports/net-worth?${params}`, { credentials: 'include' });
-      if (!response.ok) throw new Error('Failed to fetch');
-      return response.json() as Promise<NetWorthData[]>;
-    },
-    staleTime: 30_000,
-  });
+  const spendingGroups = useMemo(
+    () => transformSpendingByCurrency(spendingQuery.data?.items ?? []),
+    [spendingQuery.data?.items]
+  );
 
-  const isLoading = ieLoading || cfLoading || nwLoading;
+  const cashflowGroups = useMemo(
+    () => transformCashflowByCurrency(cashflowQuery.data?.months ?? []),
+    [cashflowQuery.data?.months]
+  );
 
-  function formatCurrency(amount: number, currency = 'EUR'): string {
-    return new Intl.NumberFormat('es-ES', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-    }).format(amount);
-  }
-
-  function formatDate(dateStr: string): string {
-    return new Date(dateStr).toLocaleDateString('es-ES', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  }
-
-  // Simple chart rendering using divs
-  function renderBarChart(data: IncomeExpenseData[]) {
-    const maxValue = Math.max(...data.map(d => Math.max(d.income, d.expense)), 1);
-    return (
-      <div className="space-y-3" role="img" aria-label="Gráfico de ingresos vs gastos">
-        {data.map((d) => (
-          <div key={d.period} className="space-y-1">
-            <div className="flex items-center gap-2 text-sm">
-              <span className="w-24 text-ink-muted dark:text-ink-muted-dark">{d.period}</span>
-              <div className="flex-1 h-6 bg-ink-muted/10 dark:bg-ink-muted-dark/10 rounded overflow-hidden relative">
-                {d.income > 0 && (
-                  <div
-                    className="h-full bg-mint dark:bg-mint-dark-mode rounded-l"
-                    style={{ width: `${(d.income / maxValue) * 100}%` }}
-                    title={`Ingresos: ${formatCurrency(d.income)}`}
-                  />
-                )}
-                {d.expense > 0 && (
-                  <div
-                    className="h-full bg-coral dark:bg-coral-dark-mode rounded-r"
-                    style={{ width: `${(d.expense / maxValue) * 100}%` }}
-                    title={`Gastos: ${formatCurrency(d.expense)}`}
-                  />
-                )}
-              </div>
-            </div>
-            <div className="flex gap-4 text-xs ml-24">
-              <span className="text-mint dark:text-mint-dark-mode">+ {formatCurrency(d.income)}</span>
-              <span className="text-coral dark:text-coral-dark-mode">− {formatCurrency(d.expense)}</span>
-              <span className={d.net >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}>
-                {d.net >= 0 ? '+' : ''}{formatCurrency(d.net)}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  function renderCashFlowChart(data: CashFlowData[]) {
-    if (!data.length) return null;
-    const maxBalance = Math.max(...data.map(d => Math.abs(d.balance)), 1);
-    return (
-      <div className="space-y-2" role="img" aria-label="Gráfico de flujo de caja">
-        {data.slice(-12).map((d) => (
-          <div key={d.date} className="flex items-center gap-2">
-            <span className="w-20 text-xs text-ink-muted dark:text-ink-muted-dark">{formatDate(d.date)}</span>
-            <div className="flex-1 h-4 bg-ink-muted/10 dark:bg-ink-muted-dark/10 rounded overflow-hidden relative">
-              <div
-                className={`h-full rounded ${d.balance >= 0 ? 'bg-mint dark:bg-mint-dark-mode' : 'bg-coral dark:bg-coral-dark-mode'}`}
-                style={{ width: `${(Math.abs(d.balance) / maxBalance) * 100}%` }}
-                title={`${formatDate(d.date)}: ${formatCurrency(d.balance)}`}
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <div className="space-y-6" aria-busy="true">
-        <div className="flex items-center justify-between">
-          <div className="h-8 w-48 bg-ink-muted/20 rounded animate-pulse" />
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark animate-pulse">
-              <div className="h-4 w-3/4 bg-ink-muted/20 rounded mb-4" />
-              <div className="space-y-3">
-                {[1, 2, 3, 4].map((j) => (
-                  <div key={j} className="h-8 bg-ink-muted/20 rounded" />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  const totalIncome = incomeExpense?.reduce((sum, d) => sum + d.income, 0) ?? 0;
-  const totalExpense = incomeExpense?.reduce((sum, d) => sum + d.expense, 0) ?? 0;
-  const netFlow = totalIncome - totalExpense;
-  const latestNetWorth = netWorth?.[netWorth.length - 1]?.net_worth ?? 0;
+  const availableCurrencies = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of spendingGroups) set.add(g.currency);
+    for (const g of cashflowGroups) set.add(g.currency);
+    if (currencyFilter) set.add(currencyFilter);
+    return Array.from(set).sort();
+  }, [spendingGroups, cashflowGroups, currencyFilter]);
 
   return (
-    <div className="space-y-6">
-      {/* Header with filters */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+    <div className="space-y-8">
+      {/* Header & Filters */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-ink dark:text-ink-dark">Reportes</h1>
           <p className="text-ink-muted dark:text-ink-muted-dark">
-            Análisis de tu situación financiera
+            Gasto por categoría y flujo de caja mensual, separados por moneda.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-4 w-full sm:w-auto">
-          <div className="flex items-center gap-2">
-            <label htmlFor="date_from" className="text-sm text-ink-muted dark:text-ink-muted-dark">Desde</label>
-            <input
-              type="date"
-              id="date_from"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              max={dateTo}
-              className="px-3 py-2 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="date_to" className="text-sm text-ink-muted dark:text-ink-muted-dark">Hasta</label>
-            <input
-              type="date"
-              id="date_to"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              min={dateFrom}
-              max={new Date().toISOString().slice(0, 10)}
-              className="px-3 py-2 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="group_by" className="text-sm text-ink-muted dark:text-ink-muted-dark">Agrupar por</label>
-            <select
-              id="group_by"
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value as 'day' | 'week' | 'month' | 'category')}
-              className="px-3 py-2 rounded-lg border border-border dark:border-border-dark bg-paper dark:bg-paper-dark text-ink dark:text-ink-dark focus:outline-none focus:ring-2 focus:ring-sky"
+
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label
+              htmlFor="reports-from"
+              className="mb-1 block text-xs font-medium text-ink-muted dark:text-ink-muted-dark"
             >
-              <option value="month">Mes</option>
-              <option value="week">Semana</option>
-              <option value="day">Día</option>
-              <option value="category">Categoría</option>
+              Desde
+            </label>
+            <input
+              id="reports-from"
+              type="date"
+              value={dateFrom}
+              max={dateTo}
+              onChange={event => setDateFrom(event.target.value)}
+              className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="reports-to"
+              className="mb-1 block text-xs font-medium text-ink-muted dark:text-ink-muted-dark"
+            >
+              Hasta
+            </label>
+            <input
+              id="reports-to"
+              type="date"
+              value={dateTo}
+              min={dateFrom}
+              onChange={event => setDateTo(event.target.value)}
+              className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="reports-months"
+              className="mb-1 block text-xs font-medium text-ink-muted dark:text-ink-muted-dark"
+            >
+              Meses flujo de caja
+            </label>
+            <select
+              id="reports-months"
+              value={months}
+              onChange={event => setMonths(Number(event.target.value))}
+              className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+            >
+              {CASHFLOW_MONTH_OPTIONS.map(option => (
+                <option key={option} value={option}>
+                  Últimos {option} meses
+                </option>
+              ))}
             </select>
           </div>
+
+          {availableCurrencies.length > 1 && (
+            <div>
+              <label
+                htmlFor="reports-currency"
+                className="mb-1 block text-xs font-medium text-ink-muted dark:text-ink-muted-dark"
+              >
+                Moneda
+              </label>
+              <select
+                id="reports-currency"
+                value={currencyFilter}
+                onChange={event => setCurrencyFilter(event.target.value)}
+                className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+              >
+                <option value="">Todas las monedas</option>
+                {availableCurrencies.map(code => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-4">
-        <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Ingresos totales</p>
-              <p className="text-2xl font-semibold text-mint dark:text-mint-dark-mode mt-1">
-                {formatCurrency(totalIncome)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-mint-light dark:bg-mint-dark/20 flex items-center justify-center">
-              <svg className="w-6 h-6 text-mint dark:text-mint-dark-mode" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
-              </svg>
-            </div>
+      {/* Spending by category */}
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold text-ink dark:text-ink-dark">Gasto por categoría</h2>
+
+        {spendingQuery.isLoading ? (
+          <div
+            className="rounded-xl border border-border bg-paper p-5 dark:border-border-dark dark:bg-paper-dark"
+            aria-busy="true"
+          >
+            <Skeleton variant="rectangular" className="mb-4 h-56 w-full" />
+            <Skeleton variant="text" className="h-8 w-full" />
           </div>
-        </article>
-
-        <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Gastos totales</p>
-              <p className="text-2xl font-semibold text-coral dark:text-coral-dark-mode mt-1">
-                {formatCurrency(totalExpense)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-coral-light dark:bg-coral-dark/20 flex items-center justify-center">
-              <svg className="w-6 h-6 text-coral dark:text-coral-dark-mode" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-              </svg>
-            </div>
+        ) : spendingQuery.isError ? (
+          <div role="alert" className="rounded-xl border border-coral/30 bg-coral-light/10 p-5">
+            <p className="text-sm text-coral dark:text-coral-dark-mode">
+              {isApiError(spendingQuery.error)
+                ? getErrorMessage(spendingQuery.error)
+                : 'No se pudo cargar el reporte de gastos por categoría.'}
+            </p>
           </div>
-        </article>
-
-        <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Flujo neto</p>
-              <p className={`text-2xl font-semibold mt-1 ${netFlow >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}`}>
-                {netFlow >= 0 ? '+' : ''}{formatCurrency(netFlow)}
-              </p>
-            </div>
-            <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${netFlow >= 0 ? 'bg-mint-light dark:bg-mint-dark/20' : 'bg-coral-light dark:bg-coral-dark/20'}`}>
-              <svg className={`w-6 h-6 ${netFlow >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-              </svg>
-            </div>
-          </div>
-        </article>
-
-        <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Patrimonio neto</p>
-              <p className={`text-2xl font-semibold mt-1 ${latestNetWorth >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}`}>
-                {formatCurrency(latestNetWorth)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
-              <svg className="w-6 h-6 text-sky dark:text-sky-dark-mode" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      {/* Charts */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Income vs Expense */}
-        <section className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <h2 className="text-lg font-semibold text-ink dark:text-ink-dark mb-4">Ingresos vs Gastos</h2>
-          {incomeExpense?.length ? (
-            renderBarChart(incomeExpense)
-          ) : (
-            <div className="text-center py-12 text-ink-muted dark:text-ink-muted-dark">
-              <p>No hay datos para el período seleccionado</p>
-            </div>
-          )}
-        </section>
-
-        {/* Cash Flow */}
-        <section className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <h2 className="text-lg font-semibold text-ink dark:text-ink-dark mb-4">Flujo de caja</h2>
-          {cashFlow?.length ? (
-            renderCashFlowChart(cashFlow)
-          ) : (
-            <div className="text-center py-12 text-ink-muted dark:text-ink-muted-dark">
-              <p>No hay datos de flujo de caja</p>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Net Worth Trend */}
-      <section className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-        <h2 className="text-lg font-semibold text-ink dark:text-ink-dark mb-4">Evolución del patrimonio neto</h2>
-        {netWorth?.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full" role="grid">
-              <thead className="bg-paper-muted/30 dark:bg-paper-dark/30">
-                <tr>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Fecha</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Activos</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Pasivos</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-ink-muted dark:text-ink-muted-dark uppercase tracking-wider">Patrimonio neto</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border dark:divide-border-dark">
-                {netWorth.slice().reverse().map((d) => (
-                  <tr key={d.date} className="hover:bg-paper-muted/30 dark:hover:bg-paper-dark/30">
-                    <td className="px-4 py-3 text-ink dark:text-ink-dark">{formatDate(d.date)}</td>
-                    <td className="px-4 py-3 text-right font-mono text-mint dark:text-mint-dark-mode">{formatCurrency(d.assets)}</td>
-                    <td className="px-4 py-3 text-right font-mono text-coral dark:text-coral-dark-mode">{formatCurrency(d.liabilities)}</td>
-                    <td className={`px-4 py-3 text-right font-mono font-semibold ${d.net_worth >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}`}>
-                      {formatCurrency(d.net_worth)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        ) : spendingGroups.length === 0 ? (
+          <EmptyState
+            title="Sin gastos en el período"
+            description="No se encontraron gastos registrados en el rango de fechas seleccionado."
+          />
         ) : (
-          <div className="text-center py-12 text-ink-muted dark:text-ink-muted-dark">
-            <p>No hay datos de patrimonio neto</p>
+          <div className="space-y-6">
+            {spendingGroups.map(group => (
+              <SpendingCurrencySection key={group.currency} group={group} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Monthly Cashflow */}
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold text-ink dark:text-ink-dark">Flujo de caja mensual</h2>
+
+        {cashflowQuery.isLoading ? (
+          <div
+            className="rounded-xl border border-border bg-paper p-5 dark:border-border-dark dark:bg-paper-dark"
+            aria-busy="true"
+          >
+            <Skeleton variant="rectangular" className="mb-4 h-64 w-full" />
+            <Skeleton variant="text" className="h-8 w-full" />
+          </div>
+        ) : cashflowQuery.isError ? (
+          <div role="alert" className="rounded-xl border border-coral/30 bg-coral-light/10 p-5">
+            <p className="text-sm text-coral dark:text-coral-dark-mode">
+              {isApiError(cashflowQuery.error)
+                ? getErrorMessage(cashflowQuery.error)
+                : 'No se pudo cargar el flujo de caja mensual.'}
+            </p>
+          </div>
+        ) : cashflowGroups.length === 0 ? (
+          <EmptyState
+            title="Sin datos de flujo de caja"
+            description="Aún no hay movimientos registrados para calcular el flujo de caja mensual."
+          />
+        ) : (
+          <div className="space-y-6">
+            {cashflowGroups.map(group => (
+              <CashflowCurrencySection key={group.currency} group={group} />
+            ))}
           </div>
         )}
       </section>

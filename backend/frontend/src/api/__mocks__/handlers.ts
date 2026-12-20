@@ -530,6 +530,41 @@ export const handlers = [
     });
   }),
 
+  // Reports: spending
+  http.get('/api/reports/spending', async () => {
+    await delay(50);
+    return HttpResponse.json({
+      items: [
+        { group: 'Comida (EUR)', amount_minor: 45000, count: 8 },
+        { group: 'Transporte (EUR)', amount_minor: 15000, count: 4 },
+      ],
+      total_minor: 60000,
+    });
+  }),
+
+  // Reports: cashflow
+  http.get('/api/reports/cashflow', async () => {
+    await delay(50);
+    return HttpResponse.json({
+      months: [
+        {
+          month: '2026-11',
+          income_minor: 250000,
+          expense_minor: 120000,
+          net_minor: 130000,
+          currency: 'EUR',
+        },
+        {
+          month: '2026-12',
+          income_minor: 260000,
+          expense_minor: 140000,
+          net_minor: 120000,
+          currency: 'EUR',
+        },
+      ],
+    });
+  }),
+
   // Health check
   http.get('/api/health', async () => {
     return HttpResponse.json({ status: 'healthy', checks: { database: 'ok', redis: 'ok' } });
