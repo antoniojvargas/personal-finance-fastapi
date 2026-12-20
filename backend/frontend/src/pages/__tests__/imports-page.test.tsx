@@ -214,9 +214,13 @@ describe('ImportsPage', () => {
     // Step 1: Select file and request preview
     const fileInput = container.querySelector<HTMLInputElement>('#csv-file-input');
     expect(fileInput).not.toBeNull();
-    const csvFile = new File(['Fecha,Concepto,Importe,Cat\n2026-01-10,Nómina,2500.00,Salario'], 'enero.csv', {
-      type: 'text/csv',
-    });
+    const csvFile = new File(
+      ['Fecha,Concepto,Importe,Cat\n2026-01-10,Nómina,2500.00,Salario'],
+      'enero.csv',
+      {
+        type: 'text/csv',
+      }
+    );
     selectCsvFile(fileInput!, csvFile);
 
     await waitFor(() => {
@@ -513,124 +517,124 @@ describe('ImportsPage', () => {
 
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-      server.use(
-        http.get('http://localhost/api/accounts', () =>
-          HttpResponse.json({
-            accounts: [
-              {
-                id: '1',
-                user_id: 'user-1',
-                name: 'Checking',
-                type: 'checking',
-                currency: 'EUR',
-                opening_balance_minor: 100000,
-                current_balance_minor: 100000,
-                archived_at: null,
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              },
-            ],
-            next_cursor: null,
-          })
-        ),
-        http.get('http://localhost/api/imports', () => HttpResponse.json([])),
-        http.post('http://localhost/api/imports/preview', () =>
-          HttpResponse.json({
-            headers: ['Fecha', 'Concepto', 'Importe'],
-            rows: [['2026-01-10', 'Salario', '1500.00']],
-            suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
-          })
-        ),
-        http.post('http://localhost/api/imports', () =>
-          HttpResponse.json({ import_id: 'job-ws-1', status: 'pending' }, { status: 202 })
-        ),
-        http.get('http://localhost/api/imports/job-ws-1', () =>
-          HttpResponse.json(
-            makeJob({
-              id: 'job-ws-1',
-              status: 'pending',
-              total: 10,
-              processed: 0,
-              inserted: 0,
-              duplicates: 0,
-            })
-          )
-        )
-      );
-
-      const container = renderPage();
-
-      const fileInput = container.querySelector<HTMLInputElement>('#csv-file-input')!;
-      selectCsvFile(
-        fileInput,
-        new File(['Fecha,Concepto,Importe\n2026-01-10,Salario,1500.00'], 'ws.csv', {
-          type: 'text/csv',
+    server.use(
+      http.get('http://localhost/api/accounts', () =>
+        HttpResponse.json({
+          accounts: [
+            {
+              id: '1',
+              user_id: 'user-1',
+              name: 'Checking',
+              type: 'checking',
+              currency: 'EUR',
+              opening_balance_minor: 100000,
+              current_balance_minor: 100000,
+              archived_at: null,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            },
+          ],
+          next_cursor: null,
         })
-      );
-
-      await click(findButton(container, 'Continuar a vista previa')!);
-      await waitFor(() => {
-        expect(container.textContent).toContain('2. Confirma el mapeo de columnas');
-      });
-
-      await click(findButton(container, 'Confirmar e importar')!);
-      await waitFor(() => {
-        expect(container.textContent).toContain('3. Progreso de la importación');
-        expect(MockImportWebSocket.latest).not.toBeNull();
-      });
-
-      act(() => {
-        MockImportWebSocket.latest!.open();
-      });
-
-      await waitFor(() => {
-        expect(container.textContent).toContain('En vivo');
-      });
-
-      act(() => {
-        MockImportWebSocket.latest!.emit({
-          type: 'import_progress',
-          payload: {
-            job_id: 'job-ws-1',
-            status: 'running',
+      ),
+      http.get('http://localhost/api/imports', () => HttpResponse.json([])),
+      http.post('http://localhost/api/imports/preview', () =>
+        HttpResponse.json({
+          headers: ['Fecha', 'Concepto', 'Importe'],
+          rows: [['2026-01-10', 'Salario', '1500.00']],
+          suggested_mapping: { date: 'Fecha', description: 'Concepto', amount: 'Importe' },
+        })
+      ),
+      http.post('http://localhost/api/imports', () =>
+        HttpResponse.json({ import_id: 'job-ws-1', status: 'pending' }, { status: 202 })
+      ),
+      http.get('http://localhost/api/imports/job-ws-1', () =>
+        HttpResponse.json(
+          makeJob({
+            id: 'job-ws-1',
+            status: 'pending',
             total: 10,
-            processed: 4,
-            inserted: 4,
+            processed: 0,
+            inserted: 0,
             duplicates: 0,
-            errors_count: 0,
-          },
-        });
-      });
+          })
+        )
+      )
+    );
 
-      await waitFor(() => {
-        const progressBar = container.querySelector('[role="progressbar"]');
-        expect(progressBar?.getAttribute('aria-valuenow')).toBe('40');
-        expect(container.textContent).toContain('4 / 10');
-      });
+    const container = renderPage();
 
-      act(() => {
-        MockImportWebSocket.latest!.emit({
-          type: 'import_progress',
-          payload: {
-            job_id: 'job-ws-1',
-            status: 'done',
-            total: 10,
-            processed: 10,
-            inserted: 9,
-            duplicates: 1,
-            errors_count: 0,
-          },
-        });
-      });
+    const fileInput = container.querySelector<HTMLInputElement>('#csv-file-input')!;
+    selectCsvFile(
+      fileInput,
+      new File(['Fecha,Concepto,Importe\n2026-01-10,Salario,1500.00'], 'ws.csv', {
+        type: 'text/csv',
+      })
+    );
 
-      await waitFor(() => {
-        const progressBar = container.querySelector('[role="progressbar"]');
-        expect(progressBar?.getAttribute('aria-valuenow')).toBe('100');
-        expect(container.textContent).toContain('Completado');
-      });
+    await click(findButton(container, 'Continuar a vista previa')!);
+    await waitFor(() => {
+      expect(container.textContent).toContain('2. Confirma el mapeo de columnas');
+    });
 
-      expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: [...ROOT_KEY, 'transactions'],
+    await click(findButton(container, 'Confirmar e importar')!);
+    await waitFor(() => {
+      expect(container.textContent).toContain('3. Progreso de la importación');
+      expect(MockImportWebSocket.latest).not.toBeNull();
+    });
+
+    act(() => {
+      MockImportWebSocket.latest!.open();
+    });
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('En vivo');
+    });
+
+    act(() => {
+      MockImportWebSocket.latest!.emit({
+        type: 'import_progress',
+        payload: {
+          job_id: 'job-ws-1',
+          status: 'running',
+          total: 10,
+          processed: 4,
+          inserted: 4,
+          duplicates: 0,
+          errors_count: 0,
+        },
       });
+    });
+
+    await waitFor(() => {
+      const progressBar = container.querySelector('[role="progressbar"]');
+      expect(progressBar?.getAttribute('aria-valuenow')).toBe('40');
+      expect(container.textContent).toContain('4 / 10');
+    });
+
+    act(() => {
+      MockImportWebSocket.latest!.emit({
+        type: 'import_progress',
+        payload: {
+          job_id: 'job-ws-1',
+          status: 'done',
+          total: 10,
+          processed: 10,
+          inserted: 9,
+          duplicates: 1,
+          errors_count: 0,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      const progressBar = container.querySelector('[role="progressbar"]');
+      expect(progressBar?.getAttribute('aria-valuenow')).toBe('100');
+      expect(container.textContent).toContain('Completado');
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: [...ROOT_KEY, 'transactions'],
+    });
   });
 });

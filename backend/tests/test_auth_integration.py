@@ -48,6 +48,7 @@ class TestMagicLinkFlow:
 
         # Extract token from verify_url
         import re
+
         verify_url_match = re.search(r"token=([^&\s]+)", sent_email.text or sent_email.html or "")
         assert verify_url_match, "Token not found in email"
         token = verify_url_match.group(1)
@@ -94,7 +95,7 @@ class TestMagicLinkFlow:
         self,
         async_client: AsyncClient,
         in_memory_mailer: InMemoryMailer,
-        db_session: AsyncSession,
+        session_factory: Any,
     ) -> None:
         """Test that expired token (older than 15 min) is rejected."""
         email = "expired@example.com"
@@ -107,13 +108,14 @@ class TestMagicLinkFlow:
         sent_emails = in_memory_mailer.get_emails_for(email)
         token = self._extract_token(sent_emails[0])
 
-        # Manually expire the token in database
+        # Manually expire the token in database using an independent session
         token_hash = hash_token(token)
-        stmt = select(LoginToken).where(LoginToken.token_hash == token_hash)
-        result = await db_session.execute(stmt)
-        login_token = result.scalar_one()
-        login_token.expires_at = datetime.now(UTC) - timedelta(minutes=1)
-        await db_session.commit()
+        async with session_factory() as session:
+            stmt = select(LoginToken).where(LoginToken.token_hash == token_hash)
+            result = await session.execute(stmt)
+            login_token = result.scalar_one()
+            login_token.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+            await session.commit()
 
         # Try to verify - should fail
         response = await async_client.post("/api/auth/verify", json={"token": token})
@@ -341,6 +343,7 @@ class TestMagicLinkFlow:
     def _extract_token(self, sent_email: SentEmail) -> str:
         """Extract token from sent email."""
         import re
+
         content = sent_email.text or sent_email.html or ""
         match = re.search(r"token=([^&\s]+)", content)
         assert match, f"Token not found in email: {content[:200]}"
@@ -362,7 +365,7 @@ class TestRateLimiting:
         # Make 5 requests - all should succeed
         for i in range(5):
             response = await async_client.post("/api/auth/magic-link", json={"email": email})
-            assert response.status_code == 202, f"Request {i+1} failed"
+            assert response.status_code == 202, f"Request {i + 1} failed"
 
         # 6th request should be rate limited
         response = await async_client.post("/api/auth/magic-link", json={"email": email})
@@ -382,7 +385,7 @@ class TestRateLimiting:
         for i in range(20):
             email = f"iplimit{i}@example.com"
             response = await async_client.post("/api/auth/magic-link", json={"email": email})
-            assert response.status_code == 202, f"Request {i+1} failed"
+            assert response.status_code == 202, f"Request {i + 1} failed"
 
         # 21st request should be rate limited
         response = await async_client.post(

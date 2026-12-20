@@ -13,7 +13,7 @@ export const worker = setupWorker(...handlers);
  */
 export async function initializeMSW(): Promise<void> {
   await worker.start({
-    onUnhandledRequest: 'warn',
+    onUnhandledFrame: 'warn',
     serviceWorker: {
       url: '/mockServiceWorker.js',
     },

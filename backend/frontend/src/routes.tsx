@@ -87,6 +87,7 @@ async function redirectIfAuthenticated() {
  * React Router 7 Data Mode Router Configuration.
  * Uses loaders for data fetching and lazy() for code splitting.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export const router = createBrowserRouter([
   {
     // Root layout wraps everything

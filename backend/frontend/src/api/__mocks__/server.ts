@@ -13,7 +13,7 @@ export const server = setupServer(...handlers);
  */
 export function startServer(): void {
   server.listen({
-    onUnhandledRequest: 'warn',
+    onUnhandledFrame: 'warn',
   });
 }
 

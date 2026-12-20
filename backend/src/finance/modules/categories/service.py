@@ -146,13 +146,13 @@ class CategoryService:
         category = await self.repository.get_by_id(category_id, user_id)
         if not category:
             raise NotFound("Category not found")
-        
+
         # Validate rule pattern
         try:
             validate_rule(pattern, match_type)
         except RuleValidationError as e:
             raise ValidationError(str(e)) from e
-        
+
         rule = await self.repository.create_rule(
             user_id, pattern, match_type, category_id, priority
         )
@@ -182,7 +182,7 @@ class CategoryService:
             category = await self.repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-        
+
         # Validate pattern if provided
         if pattern is not None and match_type is not None:
             try:
@@ -240,7 +240,7 @@ class CategoryService:
     async def apply_rules(self, user_id: UUID) -> int:
         """
         Apply all user's rules to uncategorized transactions.
-        
+
         Returns the number of transactions that were categorized.
         """
         return await self.repository.apply_rules(user_id)

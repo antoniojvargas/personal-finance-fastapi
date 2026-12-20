@@ -32,6 +32,7 @@ export default defineConfig([
         ReferrerPolicy: 'readonly',
         RequestPriority: 'readonly',
         AbortSignal: 'readonly',
+        RequestInit: 'readonly',
       },
       parser: tseslint.parser,
       parserOptions: {

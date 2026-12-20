@@ -177,9 +177,7 @@ async def preview_import(
     # Validate file size
     content = await file.read()
     if len(content) > settings.import_max_file_size_mb * 1024 * 1024:
-        raise ValidationError(
-            f"File size exceeds {settings.import_max_file_size_mb} MiB limit"
-        )
+        raise ValidationError(f"File size exceeds {settings.import_max_file_size_mb} MiB limit")
 
     if not content:
         raise ValidationError("Empty file")
@@ -217,9 +215,7 @@ async def create_import(
     # Validate file size
     content = await file.read()
     if len(content) > settings.import_max_file_size_mb * 1024 * 1024:
-        raise ValidationError(
-            f"File size exceeds {settings.import_max_file_size_mb} MiB limit"
-        )
+        raise ValidationError(f"File size exceeds {settings.import_max_file_size_mb} MiB limit")
 
     if not content:
         raise ValidationError("Empty file")
@@ -244,9 +240,7 @@ async def create_import(
         await f.write(content)
 
     # Create ImportJob
-    job = await service.create_import_job(
-        user.id, account_id, str(file_path), mapping_dict
-    )
+    job = await service.create_import_job(user.id, account_id, str(file_path), mapping_dict)
 
     # Enqueue job in arq
     redis = await create_pool(get_redis_settings())

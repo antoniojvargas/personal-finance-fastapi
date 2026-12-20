@@ -19,9 +19,7 @@ def _read_fixture(name: str) -> bytes:
     return (FIXTURES_DIR / name).read_bytes()
 
 
-async def _login_user(
-    client: AsyncClient, mailer: InMemoryMailer, email: str
-) -> str:
+async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
     mailer.clear()
     resp = await client.post("/api/auth/magic-link", json={"email": email})
     assert resp.status_code == 202
@@ -52,9 +50,7 @@ async def _create_account(
     return UUID(resp.json()["id"])
 
 
-async def _create_categories(
-    client: AsyncClient, cookie: str
-) -> dict[str, UUID]:
+async def _create_categories(client: AsyncClient, cookie: str) -> dict[str, UUID]:
     """Create test categories and return name->id mapping."""
     categories = {}
     for name, kind in [
@@ -74,9 +70,7 @@ async def _create_categories(
     return categories
 
 
-async def _create_rules(
-    client: AsyncClient, cookie: str, categories: dict[str, UUID]
-) -> None:
+async def _create_rules(client: AsyncClient, cookie: str, categories: dict[str, UUID]) -> None:
     """Create categorization rules for testing auto-categorization."""
     rules = [
         ("salary", "contains", categories["Salary"], 10),
@@ -414,7 +408,10 @@ class TestCSVImportErrorHandling:
         assert "row_6" in job["errors"]
         # Check error messages are descriptive
         assert "date" in job["errors"]["row_3"].lower() or "fecha" in job["errors"]["row_3"].lower()
-        assert "amount" in job["errors"]["row_4"].lower() or "importe" in job["errors"]["row_4"].lower()
+        assert (
+            "amount" in job["errors"]["row_4"].lower()
+            or "importe" in job["errors"]["row_4"].lower()
+        )
         assert "date" in job["errors"]["row_6"].lower() or "fecha" in job["errors"]["row_6"].lower()
 
 

@@ -236,6 +236,7 @@ class TestLogging:
         configure_logging()
 
         from finance.core.logging import clear_request_id, set_request_id
+
         set_request_id("test-req-123")
         structlog.contextvars.bind_contextvars(request_id="test-req-123")
 

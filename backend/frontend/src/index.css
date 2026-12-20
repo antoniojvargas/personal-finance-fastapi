@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 /* 
   Color palette defined via @theme for Tailwind v4.
@@ -30,19 +30,19 @@
   --color-ink-muted: #64748b;
 
   /* Semantic colors */
-  --color-mint: #14a86e;      /* Income / positive */
+  --color-mint: #14a86e; /* Income / positive */
   --color-mint-light: #d1fae5;
   --color-mint-dark: #065f46;
 
-  --color-coral: #e03e3e;     /* Expenses / negative */
+  --color-coral: #e03e3e; /* Expenses / negative */
   --color-coral-light: #fee2e2;
   --color-coral-dark: #991b1b;
 
-  --color-amber: #d97706;     /* Budget warning */
+  --color-amber: #d97706; /* Budget warning */
   --color-amber-light: #fef3c7;
   --color-amber-dark: #92400e;
 
-  --color-sky: #0284c7;       /* Accent / interactive */
+  --color-sky: #0284c7; /* Accent / interactive */
   --color-sky-light: #e0f2fe;
   --color-sky-dark: #075985;
 

@@ -9,14 +9,16 @@ function App() {
             Personal Finance — Design Tokens
           </h1>
           <p className="text-ink-muted max-w-2xl mx-auto">
-            Paleta de colores definida con <code>@theme</code> en Tailwind v4.
-            Todos los colores semánticos cumplen WCAG AA y <strong>el color nunca es la única señal</strong>.
+            Paleta de colores definida con <code>@theme</code> en Tailwind v4. Todos los colores
+            semánticos cumplen WCAG AA y <strong>el color nunca es la única señal</strong>.
           </p>
         </header>
 
         {/* Semantic Colors */}
         <section aria-labelledby="semantic-heading" className="space-y-6">
-          <h2 id="semantic-heading" className="text-2xl font-semibold">Colores semánticos</h2>
+          <h2 id="semantic-heading" className="text-2xl font-semibold">
+            Colores semánticos
+          </h2>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             {[
               {
@@ -67,7 +69,7 @@ function App() {
                 tokens: '--color-sky / --color-sky-dark-mode',
                 usage: 'Links, botones primarios, focus-ring',
               },
-            ].map((color) => (
+            ].map(color => (
               <article
                 key={color.name}
                 className={`rounded-xl p-5 border transition-colors ${color.light} ${color.dark}`}
@@ -75,12 +77,17 @@ function App() {
                 <div className="flex items-center justify-between mb-3">
                   <span
                     className={`w-8 h-8 rounded-lg ${
-                      color.name === 'paper' ? 'bg-paper border border-border' :
-                      color.name === 'ink' ? 'bg-ink' :
-                      color.name === 'mint' ? 'bg-mint' :
-                      color.name === 'coral' ? 'bg-coral' :
-                      color.name === 'amber' ? 'bg-amber' :
-                      'bg-sky'
+                      color.name === 'paper'
+                        ? 'bg-paper border border-border'
+                        : color.name === 'ink'
+                          ? 'bg-ink'
+                          : color.name === 'mint'
+                            ? 'bg-mint'
+                            : color.name === 'coral'
+                              ? 'bg-coral'
+                              : color.name === 'amber'
+                                ? 'bg-amber'
+                                : 'bg-sky'
                     }`}
                     aria-hidden="true"
                   />
@@ -94,7 +101,9 @@ function App() {
                   <span className={`px-2 py-1 rounded ${color.light} ${color.dark} font-mono`}>
                     Texto
                   </span>
-                  <span className={`px-2 py-1 rounded ${color.light} ${color.dark} font-mono bg-paper-muted/50`}>
+                  <span
+                    className={`px-2 py-1 rounded ${color.light} ${color.dark} font-mono bg-paper-muted/50`}
+                  >
                     Fondo
                   </span>
                 </div>
@@ -112,7 +121,9 @@ function App() {
             {/* Income row */}
             <article className="bg-paper-muted/50 rounded-xl p-5 border border-border">
               <h3 className="font-semibold mb-4 flex items-center gap-2 text-ink">
-                <span className="text-mint" aria-hidden="true">▲</span>
+                <span className="text-mint" aria-hidden="true">
+                  ▲
+                </span>
                 Ingreso
               </h3>
               <div className="space-y-3 text-sm">
@@ -120,7 +131,9 @@ function App() {
                   <span className="font-mono text-mint text-lg" aria-label="Importe positivo">
                     +1.250,00 €
                   </span>
-                  <span className="text-ink-muted">Signo <code>+</code> + icono ▲ + texto "Ingreso"</span>
+                  <span className="text-ink-muted">
+                    Signo <code>+</code> + icono ▲ + texto "Ingreso"
+                  </span>
                 </div>
                 <div className="flex items-center gap-3 p-3 bg-sky-light rounded-lg border border-sky">
                   <button className="bg-sky text-white px-4 py-2 rounded-lg font-medium hover:bg-sky-dark focus-ring transition-colors">
@@ -134,7 +147,9 @@ function App() {
             {/* Expense row */}
             <article className="bg-paper-muted/50 rounded-xl p-5 border border-border">
               <h3 className="font-semibold mb-4 flex items-center gap-2 text-ink">
-                <span className="text-coral" aria-hidden="true">▼</span>
+                <span className="text-coral" aria-hidden="true">
+                  ▼
+                </span>
                 Gasto
               </h3>
               <div className="space-y-3 text-sm">
@@ -142,7 +157,9 @@ function App() {
                   <span className="font-mono text-coral text-lg" aria-label="Importe negativo">
                     −45,30 €
                   </span>
-                  <span className="text-ink-muted">Signo <code>−</code> + icono ▼ + texto "Gasto"</span>
+                  <span className="text-ink-muted">
+                    Signo <code>−</code> + icono ▼ + texto "Gasto"
+                  </span>
                 </div>
                 <div className="flex items-center gap-3 p-3 bg-coral-light rounded-lg border border-coral">
                   <span className="px-3 py-1 bg-coral text-white text-xs font-medium rounded">
@@ -156,39 +173,53 @@ function App() {
             {/* Budget warning */}
             <article className="bg-paper-muted/50 rounded-xl p-5 border border-border md:col-span-2">
               <h3 className="font-semibold mb-4 flex items-center gap-2 text-ink">
-                <span className="text-amber" aria-hidden="true">⚠</span>
+                <span className="text-amber" aria-hidden="true">
+                  ⚠
+                </span>
                 Presupuesto: señales de estado
               </h3>
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="p-4 bg-mint-light rounded-lg border border-mint">
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="text-mint" aria-hidden="true">✓</span>
+                    <span className="text-mint" aria-hidden="true">
+                      ✓
+                    </span>
                     <span className="font-medium text-mint">En presupuesto</span>
                   </div>
                   <div className="h-2 bg-mint-light rounded-full overflow-hidden">
                     <div className="h-full bg-mint rounded-full" style={{ width: '45%' }} />
                   </div>
-                  <p className="text-xs text-ink-muted mt-1">Progreso 45% — verde + check + texto</p>
+                  <p className="text-xs text-ink-muted mt-1">
+                    Progreso 45% — verde + check + texto
+                  </p>
                 </div>
                 <div className="p-4 bg-amber-light rounded-lg border border-amber">
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="text-amber" aria-hidden="true">⚠</span>
+                    <span className="text-amber" aria-hidden="true">
+                      ⚠
+                    </span>
                     <span className="font-medium text-amber">Cerca del límite</span>
                   </div>
                   <div className="h-2 bg-amber-light rounded-full overflow-hidden">
                     <div className="h-full bg-amber rounded-full" style={{ width: '85%' }} />
                   </div>
-                  <p className="text-xs text-ink-muted mt-1">Progreso 85% — ámbar + triángulo + texto</p>
+                  <p className="text-xs text-ink-muted mt-1">
+                    Progreso 85% — ámbar + triángulo + texto
+                  </p>
                 </div>
                 <div className="p-4 bg-coral-light rounded-lg border border-coral">
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="text-coral" aria-hidden="true">✕</span>
+                    <span className="text-coral" aria-hidden="true">
+                      ✕
+                    </span>
                     <span className="font-medium text-coral">Superado</span>
                   </div>
                   <div className="h-2 bg-coral-light rounded-full overflow-hidden">
                     <div className="h-full bg-coral rounded-full" style={{ width: '110%' }} />
                   </div>
-                  <p className="text-xs text-ink-muted mt-1">Progreso 110% — coral + cruz + texto</p>
+                  <p className="text-xs text-ink-muted mt-1">
+                    Progreso 110% — coral + cruz + texto
+                  </p>
                 </div>
               </div>
             </article>
@@ -197,7 +228,9 @@ function App() {
 
         {/* Accessibility notes */}
         <section aria-labelledby="a11y-heading" className="space-y-4">
-          <h2 id="a11y-heading" className="text-2xl font-semibold">Accesibilidad</h2>
+          <h2 id="a11y-heading" className="text-2xl font-semibold">
+            Accesibilidad
+          </h2>
           <ul className="grid gap-4 md:grid-cols-2 text-sm text-ink-muted">
             <li className="bg-paper-muted/50 p-4 rounded-lg border border-border">
               <strong className="text-ink block mb-1">Contraste WCAG AA</strong>
@@ -205,7 +238,8 @@ function App() {
             </li>
             <li className="bg-paper-muted/50 p-4 rounded-lg border border-border">
               <strong className="text-ink block mb-1">Color ≠ única señal</strong>
-              Ingreso/Gasto usan signo (+/−), icono (▲/▼) y texto. Presupuesto usa icono (✓/⚠/✕) y texto.
+              Ingreso/Gasto usan signo (+/−), icono (▲/▼) y texto. Presupuesto usa icono (✓/⚠/✕) y
+              texto.
             </li>
             <li className="bg-paper-muted/50 p-4 rounded-lg border border-border">
               <strong className="text-ink block mb-1">Focus visible</strong>

@@ -86,8 +86,12 @@ def _get_docker_compose_urls() -> tuple[str | None, str | None]:
             return None, None
 
         services = [json.loads(line) for line in result.stdout.strip().split("\n") if line]
-        postgres_running = any(s.get("Service") == "postgres-test" and s.get("State") == "running" for s in services)
-        redis_running = any(s.get("Service") == "redis-test" and s.get("State") == "running" for s in services)
+        postgres_running = any(
+            s.get("Service") == "postgres-test" and s.get("State") == "running" for s in services
+        )
+        redis_running = any(
+            s.get("Service") == "redis-test" and s.get("State") == "running" for s in services
+        )
 
         if postgres_running and redis_running:
             return (
@@ -190,7 +194,9 @@ def apply_migrations(migration_engine: AsyncEngine, event_loop: asyncio.Abstract
         from sqlalchemy.pool import NullPool
 
         # Convert async URL to sync for alembic
-        sync_url = str(migration_engine.url).replace("postgresql+asyncpg://", "postgresql+psycopg2://")
+        sync_url = str(migration_engine.url).replace(
+            "postgresql+asyncpg://", "postgresql+psycopg2://"
+        )
         sync_engine = create_engine(sync_url, poolclass=NullPool)
         try:
             alembic_cfg.attributes["connection"] = sync_engine.connect()
@@ -334,11 +340,13 @@ async def auth_client(
 
     # Create a session factory for this test
     from finance.db.engine import get_session_factory
+
     session_factory = get_session_factory()
 
     async with session_factory() as session:
         # Check if user exists
         from finance.modules.auth.models import User
+
         stmt = select(User).where(User.email == email)
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
@@ -387,15 +395,18 @@ def _auth_client_factory(
     redis_url: str,
 ) -> Callable[[str], Awaitable[AsyncClient]]:
     """Factory to create auth_client with custom email."""
+
     async def _make_client(email: str = "test@example.com") -> AsyncClient:
         import redis.asyncio as redis
         from sqlalchemy import select
 
         from finance.db.engine import get_session_factory
+
         session_factory = get_session_factory()
 
         async with session_factory() as session:
             from finance.modules.auth.models import User
+
             stmt = select(User).where(User.email == email)
             result = await session.execute(stmt)
             user = result.scalar_one_or_none()
@@ -458,8 +469,10 @@ def make_auth_client(
 # Polyfactory factories for SQLAlchemy models
 # =============================================================================
 
+
 class UserFactory(SQLAlchemyFactory[auth_models.User]):
     """Factory for User model."""
+
     __model__ = auth_models.User
     __session_persistence__ = "flush"
 
@@ -471,6 +484,7 @@ class UserFactory(SQLAlchemyFactory[auth_models.User]):
 
 class LoginTokenFactory(SQLAlchemyFactory[auth_models.LoginToken]):
     """Factory for LoginToken model."""
+
     __model__ = auth_models.LoginToken
     __session_persistence__ = "flush"
 
@@ -482,6 +496,7 @@ class LoginTokenFactory(SQLAlchemyFactory[auth_models.LoginToken]):
 
 class SessionFactory(SQLAlchemyFactory[auth_models.Session]):
     """Factory for Session model."""
+
     __model__ = auth_models.Session
     __session_persistence__ = "flush"
 
@@ -495,6 +510,7 @@ class SessionFactory(SQLAlchemyFactory[auth_models.Session]):
 
 class AccountFactory(SQLAlchemyFactory[accounts_models.Account]):
     """Factory for Account model."""
+
     __model__ = accounts_models.Account
     __session_persistence__ = "flush"
 
@@ -508,6 +524,7 @@ class AccountFactory(SQLAlchemyFactory[accounts_models.Account]):
 
 class TransactionFactory(SQLAlchemyFactory[transactions_models.Transaction]):
     """Factory for Transaction model."""
+
     __model__ = transactions_models.Transaction
     __session_persistence__ = "flush"
 
@@ -524,6 +541,7 @@ class TransactionFactory(SQLAlchemyFactory[transactions_models.Transaction]):
 
 class CategoryFactory(SQLAlchemyFactory[categories_models.Category]):
     """Factory for Category model."""
+
     __model__ = categories_models.Category
     __session_persistence__ = "flush"
 
@@ -535,6 +553,7 @@ class CategoryFactory(SQLAlchemyFactory[categories_models.Category]):
 
 class CategoryRuleFactory(SQLAlchemyFactory[categories_models.CategoryRule]):
     """Factory for CategoryRule model."""
+
     __model__ = categories_models.CategoryRule
     __session_persistence__ = "flush"
 
@@ -547,6 +566,7 @@ class CategoryRuleFactory(SQLAlchemyFactory[categories_models.CategoryRule]):
 
 class BudgetFactory(SQLAlchemyFactory[budgets_models.Budget]):
     """Factory for Budget model."""
+
     __model__ = budgets_models.Budget
     __session_persistence__ = "flush"
 
@@ -558,6 +578,7 @@ class BudgetFactory(SQLAlchemyFactory[budgets_models.Budget]):
 
 class ImportJobFactory(SQLAlchemyFactory[imports_models.ImportJob]):
     """Factory for ImportJob model."""
+
     __model__ = imports_models.ImportJob
     __session_persistence__ = "flush"
 
@@ -574,6 +595,7 @@ class ImportJobFactory(SQLAlchemyFactory[imports_models.ImportJob]):
 
 
 # Fixtures for easy factory access in tests
+
 
 @pytest.fixture
 def user_factory(db_session: AsyncSession) -> type[UserFactory]:
@@ -640,6 +662,7 @@ def import_job_factory(db_session: AsyncSession) -> type[ImportJobFactory]:
 
 # Convenience fixtures that create and persist common setups
 
+
 @pytest.fixture
 async def test_user(user_factory: UserFactory) -> auth_models.User:
     """Create and persist a test user."""
@@ -647,19 +670,25 @@ async def test_user(user_factory: UserFactory) -> auth_models.User:
 
 
 @pytest.fixture
-async def test_account(account_factory: AccountFactory, test_user: auth_models.User) -> accounts_models.Account:
+async def test_account(
+    account_factory: AccountFactory, test_user: auth_models.User
+) -> accounts_models.Account:
     """Create and persist a test account for the test user."""
     return await account_factory.create_async(user_id=test_user.id)
 
 
 @pytest.fixture
-async def test_category(category_factory: CategoryFactory, test_user: auth_models.User) -> categories_models.Category:
+async def test_category(
+    category_factory: CategoryFactory, test_user: auth_models.User
+) -> categories_models.Category:
     """Create and persist a test category for the test user."""
     return await category_factory.create_async(user_id=test_user.id, kind="expense")
 
 
 @pytest.fixture
-async def test_income_category(category_factory: CategoryFactory, test_user: auth_models.User) -> categories_models.Category:
+async def test_income_category(
+    category_factory: CategoryFactory, test_user: auth_models.User
+) -> categories_models.Category:
     """Create and persist a test income category for the test user."""
     return await category_factory.create_async(user_id=test_user.id, kind="income")
 

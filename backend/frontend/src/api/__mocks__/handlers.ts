@@ -493,7 +493,10 @@ export const handlers = [
   // Imports: create
   http.post('/api/imports', async () => {
     await delay(100);
-    return HttpResponse.json({ import_id: crypto.randomUUID(), status: 'pending' }, { status: 202 });
+    return HttpResponse.json(
+      { import_id: crypto.randomUUID(), status: 'pending' },
+      { status: 202 }
+    );
   }),
 
   // Imports: preview

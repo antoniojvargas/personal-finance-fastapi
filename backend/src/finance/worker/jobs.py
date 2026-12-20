@@ -48,6 +48,7 @@ async def close_redis_client() -> None:
         await _redis_client.aclose()
         _redis_client = None
 
+
 # Global engine for worker (created once)
 _engine = None
 _session_factory = None
@@ -702,9 +703,7 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             categories = await _get_user_categories(session, job.user_id)
 
             # Process rows in batches
-            errors = await _process_rows(
-                session, job, rows, currency, job.mapping, categories
-            )
+            errors = await _process_rows(session, job, rows, currency, job.mapping, categories)
 
             # Finalize job
             result = await _finalize_job(job, errors)

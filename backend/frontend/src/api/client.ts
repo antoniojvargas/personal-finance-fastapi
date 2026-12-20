@@ -15,7 +15,11 @@ export interface ApiError {
 /**
  * Checks if a response is an error and throws an ApiError.
  */
-async function handleResponse<T>(fetchResponse: { response: Response; data?: T; error?: unknown }): Promise<T> {
+async function handleResponse<T>(fetchResponse: {
+  response: Response;
+  data?: T;
+  error?: unknown;
+}): Promise<T> {
   const response = fetchResponse.response;
   if (!response.ok) {
     let errorData: { error?: ApiError } = { error: undefined };
@@ -54,7 +58,10 @@ async function handleResponse<T>(fetchResponse: { response: Response; data?: T; 
 function createTestClient() {
   const baseUrl = 'http://localhost';
 
-  async function request<T>(path: string, init: RequestInit = {}): Promise<{ response: Response; data?: T }> {
+  async function request<T>(
+    path: string,
+    init: RequestInit = {}
+  ): Promise<{ response: Response; data?: T }> {
     const url = path.startsWith('http') ? path : `${baseUrl}${path}`;
     const response = await fetch(url, {
       ...init,
@@ -68,7 +75,10 @@ function createTestClient() {
   }
 
   return {
-    GET: async <T>(path: string, options?: { params?: { query?: Record<string, unknown> } }): Promise<{ response: Response; data?: T }> => {
+    GET: async <T>(
+      path: string,
+      options?: { params?: { query?: Record<string, unknown> } }
+    ): Promise<{ response: Response; data?: T }> => {
       const url = new URL(path, baseUrl);
       if (options?.params?.query) {
         Object.entries(options.params.query).forEach(([key, value]) => {
@@ -79,28 +89,28 @@ function createTestClient() {
       }
       return request<T>(url.toString(), { method: 'GET' });
     },
-    POST: async <T>(path: string, options?: { body?: unknown }): Promise<{ response: Response; data?: T }> => {
-      return request<T>(path, { method: 'POST', body: options?.body ? JSON.stringify(options.body) : undefined });
+    POST: async <T>(
+      path: string,
+      options?: { body?: unknown }
+    ): Promise<{ response: Response; data?: T }> => {
+      return request<T>(path, {
+        method: 'POST',
+        body: options?.body ? JSON.stringify(options.body) : undefined,
+      });
     },
-    PATCH: async <T>(path: string, options?: { body?: unknown }): Promise<{ response: Response; data?: T }> => {
-      return request<T>(path, { method: 'PATCH', body: options?.body ? JSON.stringify(options.body) : undefined });
+    PATCH: async <T>(
+      path: string,
+      options?: { body?: unknown }
+    ): Promise<{ response: Response; data?: T }> => {
+      return request<T>(path, {
+        method: 'PATCH',
+        body: options?.body ? JSON.stringify(options.body) : undefined,
+      });
     },
     DELETE: async <T>(path: string): Promise<{ response: Response; data?: T }> => {
       return request<T>(path, { method: 'DELETE' });
     },
   };
-}
-
-/**
- * Creates the production client using openapi-fetch.
- */
-function createProdClient() {
-  const client = createClient<paths>({
-    baseUrl: '',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-  });
-  return client;
 }
 
 // Create clients
@@ -111,8 +121,31 @@ const prodClient = createClient<paths>({
   headers: { 'Content-Type': 'application/json' },
 });
 
+interface SimpleApiClient {
+  GET: <T>(
+    // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+    path: string,
+    // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+    options?: { params?: { query?: Record<string, unknown> } }
+  ) => Promise<{ response: Response; data?: T }>;
+  POST: <T>(
+    // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+    path: string,
+    // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+    options?: { body?: unknown }
+  ) => Promise<{ response: Response; data?: T }>;
+  PATCH: <T>(
+    // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+    path: string,
+    // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+    options?: { body?: unknown }
+  ) => Promise<{ response: Response; data?: T }>;
+  // eslint-disable-next-line no-unused-vars -- parameter name documents signature
+  DELETE: <T>(path: string) => Promise<{ response: Response; data?: T }>;
+}
+
 // Use test client in tests, production client otherwise
-const apiClient = import.meta.env.VITEST ? testClient : prodClient;
+const apiClient = (import.meta.env.VITEST ? testClient : prodClient) as unknown as SimpleApiClient;
 
 /**
  * Wrapper to call API endpoints with automatic error handling.
@@ -120,13 +153,13 @@ const apiClient = import.meta.env.VITEST ? testClient : prodClient;
  */
 export const api = {
   get: async <T>(path: string, params?: Record<string, unknown>): Promise<T> => {
-    const response = await apiClient.GET(path, { params: { query: params } });
-    return handleResponse(response);
+    const response = await apiClient.GET<T>(path, { params: { query: params } });
+    return handleResponse<T>(response);
   },
 
   post: async <T>(path: string, body?: unknown): Promise<T> => {
-    const response = await apiClient.POST(path, { body });
-    return handleResponse(response);
+    const response = await apiClient.POST<T>(path, { body });
+    return handleResponse<T>(response);
   },
 
   postForm: async <T>(path: string, formData: FormData): Promise<T> => {
@@ -141,13 +174,13 @@ export const api = {
   },
 
   patch: async <T>(path: string, body?: unknown): Promise<T> => {
-    const response = await apiClient.PATCH(path, { body });
-    return handleResponse(response);
+    const response = await apiClient.PATCH<T>(path, { body });
+    return handleResponse<T>(response);
   },
 
   delete: async <T>(path: string): Promise<T> => {
-    const response = await apiClient.DELETE(path);
-    return handleResponse(response);
+    const response = await apiClient.DELETE<T>(path);
+    return handleResponse<T>(response);
   },
 };
 

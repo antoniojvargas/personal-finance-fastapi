@@ -62,14 +62,14 @@ async def list_budgets(
 ) -> BudgetListResponse:
     """
     Get budgets with spending for a given month.
-    
+
     The month is interpreted in the user's timezone (stored in user.timezone).
     Returns budgets with limit, spent, and remaining amounts.
     """
     # Parse month in user's timezone
     user_tz = user.timezone
     month_date = date.fromisoformat(month + "-01")
-    
+
     budgets_data = await service.get_budgets_with_spending(user.id, month_date, user_tz)
 
     result = []
@@ -101,10 +101,10 @@ async def get_budget(
 ) -> BudgetOut:
     budget = await service.get_budget(budget_id, user.id)
     # Get category name
-    
+
     # We'll add a method to service to get category name
     category_name = await service.get_category_name(budget.category_id, user.id)
-    
+
     return BudgetOut(
         id=str(budget.id),
         user_id=str(budget.user_id),

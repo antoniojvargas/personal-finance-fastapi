@@ -27,7 +27,12 @@ describe('api client helpers', () => {
 
   describe('getErrorMessage', () => {
     it('should extract first detail issue', () => {
-      const error = { status: 422, code: 'VALIDATION_ERROR', message: 'Validation error', details: [{ field: 'email', issue: 'Invalid email' }] };
+      const error = {
+        status: 422,
+        code: 'VALIDATION_ERROR',
+        message: 'Validation error',
+        details: [{ field: 'email', issue: 'Invalid email' }],
+      };
       expect(getErrorMessage(error)).toBe('Invalid email');
     });
 

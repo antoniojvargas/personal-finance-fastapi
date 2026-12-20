@@ -147,7 +147,7 @@ class InMemoryMailer:
         html = (
             f"<p>Hi,</p>"
             f"<p>Click the link below to sign in (expires in {ttl} minutes):</p>"
-            f"<p><a href=\"{verify_url}\">{verify_url}</a></p>"
+            f'<p><a href="{verify_url}">{verify_url}</a></p>'
             f"<p>If you didn't request this, ignore this email.</p>"
         )
 
@@ -174,6 +174,7 @@ class InMemoryMailer:
 @dataclass(frozen=True)
 class SentEmail:
     """Captured email for testing."""
+
     to: str
     subject: str
     text: str
@@ -182,6 +183,7 @@ class SentEmail:
 
 class MailError(Exception):
     """Email sending error."""
+
     pass
 
 

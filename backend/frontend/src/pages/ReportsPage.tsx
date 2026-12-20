@@ -94,9 +94,7 @@ function SpendingCurrencySection({ group }: { group: CurrencySpendingGroup }) {
               tick={{ fontSize: 12 }}
             />
             <YAxis type="category" dataKey="category" width={120} tick={{ fontSize: 12 }} />
-            <Tooltip
-              formatter={value => [formatTooltipCurrency(value, group.currency), 'Gasto']}
-            />
+            <Tooltip formatter={value => [formatTooltipCurrency(value, group.currency), 'Gasto']} />
             <Bar
               dataKey="amountMajor"
               name="Gasto"
@@ -269,9 +267,7 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
           <tbody className="divide-y divide-border dark:divide-border-dark">
             {group.months.map(row => (
               <tr key={`${group.currency}-${row.month}`}>
-                <td className="px-4 py-2.5 font-medium text-ink dark:text-ink-dark">
-                  {row.month}
-                </td>
+                <td className="px-4 py-2.5 font-medium text-ink dark:text-ink-dark">{row.month}</td>
                 <td className="px-4 py-2.5 text-right font-mono tabular-nums text-mint dark:text-mint-dark-mode">
                   {formatMoney(row.incomeMinor, group.currency)}
                 </td>

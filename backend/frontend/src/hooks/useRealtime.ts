@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-export type RealtimeStatus =
-  | 'idle'
-  | 'connecting'
-  | 'connected'
-  | 'reconnecting'
-  | 'disconnected';
+export type RealtimeStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
 export interface ImportProgressPayload {
   job_id: string;
@@ -18,9 +13,7 @@ export interface ImportProgressPayload {
 }
 
 export type TransactionEventType =
-  | 'transaction.created'
-  | 'transaction.updated'
-  | 'transaction.deleted';
+  'transaction.created' | 'transaction.updated' | 'transaction.deleted';
 
 export interface TransactionEventPayload {
   type?: TransactionEventType;
@@ -228,7 +221,10 @@ class SharedRealtimeManager {
       this.setStatus('disconnected');
       return;
     }
-    if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.socket &&
+      (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 

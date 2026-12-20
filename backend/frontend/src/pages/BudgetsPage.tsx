@@ -186,9 +186,7 @@ function BudgetCard({
       await onUpdateLimit(budget.id, draftLimitMinor);
       setIsEditing(false);
     } catch (error) {
-      setEditError(
-        isApiError(error) ? getErrorMessage(error) : 'No se pudo actualizar el límite.'
-      );
+      setEditError(isApiError(error) ? getErrorMessage(error) : 'No se pudo actualizar el límite.');
     }
   }
 

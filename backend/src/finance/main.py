@@ -18,8 +18,6 @@ from finance.core.middleware import (
     add_request_id_middleware,
     add_security_headers_middleware,
 )
-
-
 from finance.db.engine import close_db, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -84,9 +82,7 @@ def _custom_openapi(app: FastAPI) -> dict[str, Any]:
     )
 
     # Add cookie security scheme
-    openapi_schema.setdefault("components", {}).setdefault("securitySchemes", {})[
-        "cookieAuth"
-    ] = {
+    openapi_schema.setdefault("components", {}).setdefault("securitySchemes", {})["cookieAuth"] = {
         "type": "apiKey",
         "in": "cookie",
         "name": "session",
@@ -138,49 +134,37 @@ def _custom_openapi(app: FastAPI) -> dict[str, Any]:
         "401": {
             "description": "Unauthorized",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-                }
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
             },
         },
         "403": {
             "description": "Forbidden",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-                }
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
             },
         },
         "404": {
             "description": "Not found",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-                }
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
             },
         },
         "422": {
             "description": "Validation error",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-                }
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
             },
         },
         "429": {
             "description": "Rate limited",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-                }
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
             },
         },
         "500": {
             "description": "Internal server error",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/ErrorResponse"}
-                }
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
             },
         },
     }

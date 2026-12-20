@@ -66,9 +66,7 @@ class Money:
     @classmethod
     def get_decimals(cls, currency: str) -> int:
         """Get decimal places for a currency."""
-        return cls._CURRENCY_DECIMALS.get(
-            currency.casefold().upper(), cls._DEFAULT_DECIMALS
-        )
+        return cls._CURRENCY_DECIMALS.get(currency.casefold().upper(), cls._DEFAULT_DECIMALS)
 
     def __add__(self, other: "Money") -> "Money":
         if not isinstance(other, Money):

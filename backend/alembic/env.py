@@ -12,7 +12,7 @@ from alembic import context
 # Add the project root to sys.path for imports
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# Import models for 'autogenerate' support (must be before config setup) 
+# Import models for 'autogenerate' support (must be before config setup)
 from finance.db.base import Base
 from finance.modules.accounts import models as accounts_models  # noqa: F401
 from finance.modules.auth import models as auth_models  # noqa: F401
@@ -88,10 +88,10 @@ def run_autogenerate() -> None:
     # Convert async URL to sync for autogenerate (use psycopg2 dialect)
     if url.startswith("postgresql+asyncpg://"):
         url = url.replace("postgresql+asyncpg://", "postgresql+psycopg2://")
-    
+
     # Create a sync engine for autogenerate
     engine = create_engine(url, poolclass=pool.NullPool)
-    
+
     with engine.connect() as connection:
         context.configure(
             connection=connection,

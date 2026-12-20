@@ -49,7 +49,12 @@ async def _get_user_id(client: AsyncClient, cookie: str) -> str:
 async def _create_account(client: AsyncClient, cookie: str) -> UUID:
     resp = await client.post(
         "/api/accounts",
-        json={"name": "Checking", "type": "checking", "currency": "EUR", "opening_balance_minor": 0},
+        json={
+            "name": "Checking",
+            "type": "checking",
+            "currency": "EUR",
+            "opening_balance_minor": 0,
+        },
         cookies={"session": cookie},
     )
     assert resp.status_code == 201
@@ -88,9 +93,7 @@ def websocket_port() -> int:
 
 
 @pytest_asyncio.fixture
-async def websocket_url(
-    test_app: FastAPI, websocket_port: int
-) -> AsyncGenerator[str, None]:
+async def websocket_url(test_app: FastAPI, websocket_port: int) -> AsyncGenerator[str, None]:
     """Run the test app with uvicorn on an ephemeral port for real WS connections."""
     config = uvicorn.Config(
         test_app,
@@ -262,8 +265,7 @@ class TestWebSocketProgress:
             with pytest.raises(TimeoutError):
                 message = await asyncio.wait_for(ws.recv(), timeout=0.5)
                 data = json.loads(message)
-                if (
-                    data.get("type") == "import_progress"
-                    and data.get("payload", {}).get("job_id") == str(job_id)
-                ):
+                if data.get("type") == "import_progress" and data.get("payload", {}).get(
+                    "job_id"
+                ) == str(job_id):
                     pytest.fail("User 2 should not receive User 1's progress")
