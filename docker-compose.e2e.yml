@@ -1,0 +1,150 @@
+services:
+  postgres-e2e:
+    image: postgres:16-alpine
+    container_name: finance-postgres-e2e
+    environment:
+      POSTGRES_USER: finance_e2e
+      POSTGRES_PASSWORD: e2e_password
+      POSTGRES_DB: finance_e2e
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finance_e2e -d finance_e2e"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - finance-e2e-network
+
+  redis-e2e:
+    image: redis:7-alpine
+    container_name: finance-redis-e2e
+    command: redis-server --appendonly no
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - finance-e2e-network
+
+  mailpit-e2e:
+    image: axllent/mailpit:latest
+    container_name: finance-mailpit-e2e
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    networks:
+      - finance-e2e-network
+
+  backend-e2e:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: finance-backend-e2e
+    command:
+      [
+        "sh",
+        "-c",
+        "uv run alembic upgrade head && uv run uvicorn finance.main:app --host 0.0.0.0 --port 3000",
+      ]
+    environment:
+      APP_ENV: test
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+asyncpg://finance_e2e:e2e_password@postgres-e2e:5432/finance_e2e
+      REDIS_URL: redis://redis-e2e:6379/0
+      SECRET_KEY: e2e-test-secret-key-not-for-production
+      SMTP_HOST: mailpit-e2e
+      SMTP_PORT: 1025
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      MAIL_FROM: noreply@finance.local
+      FRONTEND_URL: http://localhost:5173
+      IMPORT_UPLOAD_DIR: /data/uploads
+    volumes:
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+      - e2e_uploads:/data/uploads
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres-e2e:
+        condition: service_healthy
+      redis-e2e:
+        condition: service_healthy
+      mailpit-e2e:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+    networks:
+      - finance-e2e-network
+
+  worker-e2e:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: finance-worker-e2e
+    command: ["uv", "run", "arq", "finance.worker.settings.WorkerSettings"]
+    environment:
+      APP_ENV: test
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+asyncpg://finance_e2e:e2e_password@postgres-e2e:5432/finance_e2e
+      REDIS_URL: redis://redis-e2e:6379/0
+      SECRET_KEY: e2e-test-secret-key-not-for-production
+      SMTP_HOST: mailpit-e2e
+      SMTP_PORT: 1025
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      MAIL_FROM: noreply@finance.local
+      FRONTEND_URL: http://localhost:5173
+      IMPORT_UPLOAD_DIR: /data/uploads
+    volumes:
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+      - e2e_uploads:/data/uploads
+    depends_on:
+      backend-e2e:
+        condition: service_healthy
+      redis-e2e:
+        condition: service_healthy
+    networks:
+      - finance-e2e-network
+
+  frontend-e2e:
+    build:
+      context: ./backend/frontend
+      dockerfile: Dockerfile
+    container_name: finance-frontend-e2e
+    environment:
+      VITE_PROXY_TARGET: http://backend-e2e:3000
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend-e2e:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5173"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+    networks:
+      - finance-e2e-network
+
+volumes:
+  e2e_uploads:
+
+networks:
+  finance-e2e-network:
+    driver: bridge
