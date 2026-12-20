@@ -408,6 +408,82 @@ export const handlers = [
     });
   }),
 
+  // Budgets: list by month
+  http.get('/api/budgets', async ({ request }) => {
+    await delay(50);
+    const url = new URL(request.url);
+    const month = url.searchParams.get('month') ?? '2026-01';
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      budgets: [
+        {
+          id: 'budget-1',
+          user_id: 'user-1',
+          category_id: '1',
+          category_name: 'Food',
+          month: `${month}-01`,
+          limit_minor: 50000,
+          spent_minor: 25000,
+          remaining_minor: 25000,
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+    });
+  }),
+
+  // Budgets: create
+  http.post('/api/budgets', async ({ request }) => {
+    await delay(100);
+    const body = (await request.json()) as {
+      category_id: string;
+      month: string;
+      limit_minor: number;
+    };
+    const now = new Date().toISOString();
+    return HttpResponse.json(
+      {
+        id: crypto.randomUUID(),
+        user_id: 'user-1',
+        category_id: body.category_id,
+        category_name: 'Food',
+        month: `${body.month}-01`,
+        limit_minor: body.limit_minor,
+        spent_minor: 0,
+        remaining_minor: body.limit_minor,
+        created_at: now,
+        updated_at: now,
+      },
+      { status: 201 }
+    );
+  }),
+
+  // Budgets: update limit
+  http.patch('/api/budgets/:budget_id', async ({ params, request }) => {
+    await delay(100);
+    const body = (await request.json()) as { limit_minor?: number };
+    const limitMinor = body.limit_minor ?? 50000;
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      id: params.budget_id,
+      user_id: 'user-1',
+      category_id: '1',
+      category_name: 'Food',
+      month: '2026-01-01',
+      limit_minor: limitMinor,
+      spent_minor: 0,
+      remaining_minor: limitMinor,
+      created_at: now,
+      updated_at: now,
+    });
+  }),
+
+  // Budgets: delete
+  http.delete('/api/budgets/:budget_id', async () => {
+    await delay(100);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   // Imports: list
   http.get('/api/imports', async () => {
     await delay(50);
