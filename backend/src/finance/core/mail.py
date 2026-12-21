@@ -84,8 +84,8 @@ class SmtpMailer:
                 msg,
                 hostname=self._host,
                 port=self._port,
-                username=self._username,
-                password=self._password,
+                username=self._username or None,
+                password=self._password or None,
                 start_tls=self._use_tls,
             )
             logger.info("Email sent to %s", to)
