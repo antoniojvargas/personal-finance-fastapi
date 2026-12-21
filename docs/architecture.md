@@ -27,38 +27,53 @@ The application follows a strict layered architecture with clear separation of c
 ```
 backend/src/finance/
 ├── core/                 # Cross-cutting concerns
-│   ├── config.py         # Settings management
-│   ├── logging.py        # Structured logging (structlog)
+│   ├── config.py         # Settings management & *_FILE Docker secrets
+│   ├── cookies.py        # Standardized HttpOnly session cookie helpers
 │   ├── errors.py         # Application errors & handlers
-│   └── security.py       # Token hashing, session management
+│   ├── event_publisher.py# Redis Pub/Sub publisher for ledger events
+│   ├── health.py         # Dependency health checks (Postgres + Redis)
+│   ├── logging.py        # Structured logging (structlog)
+│   ├── mail.py           # SMTP / InMemory magic-link mailer
+│   ├── middleware.py     # Request ID, access log, security headers
+│   ├── money.py          # Immutable Money value object (minor units)
+│   ├── ratelimit.py      # Redis rate limiting helpers
+│   └── sessions.py       # Redis-backed sessions with SHA-256 keys & GETEX
 ├── db/                   # Database setup
-│   ├── engine.py         # Async engine, session management
-│   └── base.py           # Declarative base, mixins
+│   ├── engine.py         # Async engine, session management, close_db()
+│   └── base.py           # Declarative base, UUID v7 & timestamp mixins
 ├── modules/              # Feature modules (each self-contained)
 │   ├── auth/
 │   ├── accounts/
 │   ├── transactions/
+│   ├── transfers/
 │   ├── categories/
 │   ├── budgets/
 │   ├── imports/
-│   └── reports/
+│   ├── reports/
+│   └── websocket/        # /api/ws real-time endpoint (1001 on shutdown)
 │       ├── models.py     # SQLAlchemy models
 │       ├── schemas.py    # Pydantic request/response models
 │       ├── repository.py # Data access (ONLY SQLAlchemy here)
 │       ├── service.py    # Business logic (NO SQLAlchemy)
-│       └── router.py     # HTTP endpoints
+│       └── router.py     # HTTP / WebSocket endpoints
 ├── worker/               # Background jobs (arq)
-│   └── settings.py       # Worker configuration
-└── main.py               # FastAPI app factory
+│   ├── jobs.py           # Batched CSV import job & resource cleanup
+│   └── settings.py       # Worker configuration (queue, timeout, shutdown)
+└── main.py               # FastAPI app factory & graceful shutdown lifespan
 ```
 
 ## Key Design Decisions
 
-### Money Handling
-- **Never use `float`** for money. All amounts stored as integers in minor units (cents, eurocents, etc.)
-- Currency stored separately (ISO 4217, 3 letters) on the Account
-- `Money` value object in `core/money.py` handles formatting/parsing per currency decimals (JPY=0, USD=2, KWD=3)
-- In JSON: integer + currency field. In UI: `Intl.NumberFormat`
+### Money Handling & Currency Isolation
+- **Never use `float`** for money. All amounts are stored as signed integers in minor units (cents, eurocents, yen, etc.): positive = income, negative = expense.
+- Currency is stored separately as an ISO 4217 3-letter uppercase code on `Account`.
+- Immutable `Money(amount_minor: int, currency: str)` value object (`core/money.py`) enforces:
+  - Type validation (`int` only for `amount_minor`, 3-letter ISO string for `currency`).
+  - Currency decimal precision table: `0` decimals (`JPY`, `KRW`, `VND`, `CLP`, `PYG`), `2` decimals default (`EUR`, `USD`, `GBP`, `MXN`, etc.), `3` decimals (`KWD`, `BHD`, `OMR`, `JOD`, `TND`, `LYD`).
+  - **Currencies are never mixed**: `Money.__add__` and `Money.__sub__` raise `ValueError` if currencies differ.
+- **Reports never aggregate across currencies**: `modules/reports/repository.py` groups spending by `(category/month, currency)` and cashflow by `(month, currency)`. The frontend (`lib/report-transforms.ts` + `ReportsPage.tsx`) renders separate charts and textual tables per currency.
+- **Transfers**: stored as linked transaction pairs (`transfer_id`) where each leg uses its own account's currency and explicit minor-unit amount (no implicit FX conversion).
+- In JSON: integer `*_minor` + ISO `currency` field. In UI: formatted with `Intl.NumberFormat('es-ES', ...)`.
 
 ### Authentication (Magic Link)
 
@@ -159,15 +174,19 @@ CREATE TABLE login_tokens (
 CREATE INDEX ON login_tokens (user_id, used_at) WHERE used_at IS NULL;
 ```
 
-#### Redis Session
+#### Redis Session (`core/sessions.py` & `core/cookies.py`)
 
 ```
-Key:    session:{session_id}  (UUID v7)
-Value:  JSON { "user_id": "...", "created_at": "..." }
-TTL:    30 days (sliding on each request)
+Session ID (cookie):  secrets.token_hex(32)  (64 hex chars, 256 bits entropy)
+Redis session key:    session:{sha256(session_id)}
+Redis session value:  JSON { "user_id": "...", "created_at": "...", "user_agent": "...", "ip_address": "..." }
+Redis user index:     user_sessions:{user_id}  (SET of active session hashes for bulk revocation)
+TTL:                  30 days (sliding on every validation via atomic Redis GETEX)
 ```
 
-Cookie: `session_id=<uuid>; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=2592000`
+- Only the **SHA-256 hash** of the session ID is stored in Redis — a Redis read dump does not expose usable session tokens.
+- Cookie: `session=<hex>; HttpOnly; SameSite=Lax; Secure (outside development); Path=/; Max-Age=2592000`.
+- Per-user set `user_sessions:{user_id}` allows revoking all sessions for a user immediately on security events.
 
 #### Token Generation
 
@@ -191,37 +210,44 @@ Click the link below to sign in (expires in 15 minutes):
 If you didn't request this, ignore this email.
 ```
 
-#### Rate Limiting
+#### Rate Limiting (`core/ratelimit.py` & `core/config.py`)
 
-- **Magic link request**: 3 requests / hour per email (prevents spam)
-- **Verification attempts**: 5 attempts / token (then auto-invalidates)
-- Applied via Redis counters with sliding window
+- **Magic link request**: `5` requests / hour per email (`MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR`) and `20` requests / hour per IP (`MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR`).
+- Applied via Redis counters to prevent email bombing and enumeration bursts.
 
 #### Logout
 
 ```
-POST /auth/logout
-→ Delete session from Redis
-→ Clear cookie (Set-Cookie: session_id=; Max-Age=0)
+POST /api/auth/logout
+→ Delete session:{sha256(session_id)} and remove from user_sessions:{user_id}
+→ Clear cookie (Set-Cookie: session=; Max-Age=0)
 → 204 No Content
 ```
 
 #### Session Refresh (Sliding TTL)
 
-On each authenticated request:
-- If session TTL < 24h remaining → reset to 30d in Redis
-- No new cookie needed (same session_id)
+On each authenticated request (HTTP or WebSocket handshake):
+- `validate_session()` executes an atomic Redis `GETEX key EX <ttl_seconds>` — fetches the session payload and resets its 30-day TTL in a single round trip.
+- No new cookie is required (same session ID).
 
-### Import Deduplication
-- `import_hash = SHA256(date, amount, normalized_description, file_row_ordinal)`
-- Unique constraint on `(account_id, import_hash)` → reimporting same CSV = 0 duplicates
-- Ordinal needed: two identical coffees same day = two distinct transactions
+### Import Deduplication (Hash with Ordinal)
+- Implemented in `worker/jobs.py` (`compute_import_hash` and `_OrdinalKey`):
+  ```
+  ordinal_key = (booked_on_iso, amount_minor, normalized_description)
+  import_hash = SHA-256(booked_on_iso, amount_minor, normalized_description, ordinal)
+  ```
+- `normalized_description` is lowercased with collapsed whitespace; `ordinal` is the zero-based occurrence counter for that exact `(date, amount_minor, description)` tuple within the CSV file (`seen_keys` spans all 500-row batches in the job).
+- **Why ordinal matters**: two identical coffees at the same café for the same amount on the same day receive `ordinal=0` and `ordinal=1`, yielding distinct hashes so both are imported. Re-importing the exact same CSV regenerates `ordinal=0` and `ordinal=1`, hitting `UNIQUE (account_id, import_hash)` via PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` → **0 inserted, 2 duplicates**.
+- `imports/router.py` commits the `ImportJob` row before enqueueing onto ARQ queue `"finance"`, avoiding a race where the worker reads a not-yet-committed job.
+- The worker commits after every 500-row batch so completed work persists even if graceful shutdown interrupts a large import.
 
-### Real-time
-- WebSocket `/api/ws` authenticated via same session cookie
-- Redis Pub/Sub channels: `import:{user_id}`, `ledger:{user_id}`
-- **Multi-replica**: because all replicas publish and subscribe through the shared Redis Pub/Sub, real-time updates already work with multiple backend replicas — a client may be connected to any replica and still receive events for its user
-- **Best-effort delivery**: Pub/Sub is fire-and-forget (no persistence, acknowledgement, ordering guarantee, or replay after disconnect). The source of truth is the REST API; clients should treat WebSocket messages as hints and re-fetch/reconcile state through the API (on reconnect and as needed)
+### Real-time (WebSocket & Redis Pub/Sub)
+- WebSocket endpoint `/api/ws` (`modules/websocket/router.py`) authenticates with the same `session` cookie and validates the `Origin` header against `FRONTEND_URL` (rejects missing/invalid origin or unauthenticated requests).
+- Subscribes to per-user Redis Pub/Sub channels: `import:{user_id}` (`type: "import_progress"`) and `ledger:{user_id}` (`type: "ledger_update"`).
+- **Multi-replica**: because all replicas publish and subscribe through shared Redis Pub/Sub, clients receive updates regardless of which backend replica holds their WebSocket.
+- **Best-effort delivery**: Pub/Sub is fire-and-forget (no persistence, ACK, ordering guarantee, or replay after disconnect). The REST API is the source of truth; WebSocket messages act as invalidation/update hints.
+- **Frontend client**: `useRealtime()` maintains a single reference-counted shared WebSocket connection per tab with exponential backoff + jitter. `useLedgerRealtimeSync` updates/invalidates TanStack Query caches on `transaction.*` events and invalidates all ledger queries upon reconnection.
+- **Graceful shutdown**: on `SIGTERM`, FastAPI closes every tracked WebSocket with code `1001 Going Away`, closes the Redis Pub/Sub client, and disposes the SQLAlchemy engine.
 
 ### Database
 - Async SQLAlchemy 2.0 + asyncpg
@@ -229,12 +255,27 @@ On each authenticated request:
 - `MappedAsDataclass` for clean models
 - Naming convention for stable Alembic migrations
 - `lazy="raise"` on relationships — unplanned access fails in tests
+- `alembic/env.py` honors `DATABASE_URL_FILE` (Docker secrets) and `DATABASE_URL`
 
 ### Background Jobs
-- `arq` worker with Redis queue
-- CSV import: batched (500 rows), progress via Redis Pub/Sub
-- Errors per row collected, don't abort entire file
-- Idempotent via `import_hash`
+- `arq` worker (`worker/settings.py`) on dedicated Redis queue `"finance"` with `arq --check` healthcheck.
+- CSV import: batched (500 rows), commits per batch, progress published via Redis Pub/Sub.
+- All 6 SQLAlchemy model modules are imported in `worker/jobs.py` so mapper relationships configure cleanly outside FastAPI.
+- Errors per row collected without aborting the entire file; idempotent via `import_hash`.
+- **Graceful shutdown**: `job_timeout = 300`, `handle_signals = True`, `job_completion_wait = 25` (fits inside Docker `stop_grace_period: 30s`), and `on_shutdown` disposes the worker Redis client and SQLAlchemy engine.
+
+## Known Limitations
+
+- **No FX conversion**: currencies are strictly isolated; reports and totals never convert or sum across different currencies.
+- **Best-effort WebSocket delivery**: Redis Pub/Sub provides no persistence, replay, or ordering guarantees. Clients rely on REST refetches (especially on reconnect) for consistency.
+- **Shared filesystem for CSV uploads**: `backend` and `worker` share a named Docker volume (`imports_data:/data/uploads`) rather than object storage (S3/R2). Scaling across multiple hosts requires migrating upload storage.
+- **Redis dependency for auth & rate limiting**: sessions and rate-limit counters live exclusively in Redis with no local in-memory fallback.
+- **Large CSV shutdown window**: on `SIGTERM`, the worker waits up to `25s` (`stop_grace_period: 30s`) for the in-flight job. Imports taking longer than `25s` stop after the last committed 500-row batch.
+- **Single-locale formatting**: UI strings and `Intl.NumberFormat` default to `es-ES`, while API error messages are in English.
+- **Secret file permissions**: Docker `*_FILE` secrets mounted into `backend`, `worker`, and `migrate` must be readable by container UID `10001` (`appuser`).
+- **No MFA / passkeys**: authentication relies solely on single-use email magic links.
+- **Legacy directory layout**: root `frontend/` is empty; the React/Vite app lives in `backend/frontend/`.
+- **ESLint peer range**: `eslint-plugin-jsx-a11y@6.10.2` declares a peer range older than `eslint@10`, so frontend installs use `npm ci --legacy-peer-deps`.
 
 ## Testing Strategy
 
