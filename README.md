@@ -160,6 +160,7 @@ El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre en cada
 | `Frontend tests & build` | `frontend-test` | `vitest` con cobertura, `npm run build` y deriva de tipos OpenAPI (`generate:types` + `git diff --exit-code`) |
 | `Security audit` | `audit` | `pip-audit` sobre `uv export` y `npm audit --audit-level=high` |
 | `E2E tests (Playwright)` | `e2e` | `docker-compose.e2e.yml up --wait`, suite Playwright, artefactos solo si falla y `down -v` siempre |
+| `Build production images` | `build-prod-images` | Valida `docker-compose.prod.yml`, construye imágenes `.prod` y verifica usuario no root y healthchecks en ejecución |
 
 #### Política de protección de la rama `main`
 
@@ -199,6 +200,59 @@ gh api --method PUT repos/antoniojvargas/personal-finance-fastapi/branches/main/
   "allow_deletions": false
 }
 EOF
+```
+
+### Pila de producción (`docker-compose.prod.yml`)
+
+La pila `finance-prod` no usa *bind mounts* y separa el tráfico en dos redes: `finance-internal` (`internal: true`, sin salida a internet ni puertos publicados) para `postgres`, `redis`, `migrate`, `backend` y `worker`, y `finance-proxy` (`172.28.0.0/24`) entre `frontend` (nginx no root en `:8080`) y `backend` (`uvicorn` con `--proxy-headers --forwarded-allow-ips 172.28.0.0/24`).
+
+- **Imágenes multi-stage no root**: `backend/Dockerfile.prod` (UID `10001`, `PYTHONDONTWRITEBYTECODE=1`, incluye `alembic` para `migrate`) y `backend/frontend/Dockerfile.prod` (`nginxinc/nginx-unprivileged`, UID `101`, gzip, CSP, fallback SPA y caché `immutable` solo en `/assets/`).
+- **Migraciones**: servicio `migrate` de una sola ejecución (`alembic upgrade head`, `restart: "no"`); `backend` y `worker` esperan a `service_completed_successfully`.
+- **Volumen compartido**: `imports_data:/data/uploads` en `backend` y `worker`.
+- **Secretos**: archivos en `./secrets/` montados como Docker secrets y leídos vía `*_FILE` (`postgres_password`, `database_url`, `secret_key`, `smtp_password`).
+- **Apagado ordenado**: la API cierra los WebSocket con código `1001`, Redis Pub/Sub y el engine SQLAlchemy; el worker espera hasta `25s` al lote en curso ante `SIGTERM` (`stop_grace_period: 30s`) y confirma cada lote en BD.
+
+#### Verificación local
+
+```bash
+# 1. Preparar variables no sensibles
+cp .env.production.example .env.production
+
+# 2. Crear secretos (en producción usar permisos 600 y propietario UID 10001 para backend/worker/migrate)
+mkdir -p secrets
+printf '%s' 'cambia-por-password-pg' > secrets/postgres_password
+printf '%s' 'postgresql+asyncpg://finance:cambia-por-password-pg@postgres:5432/finance' > secrets/database_url
+printf '%s' 'cambia-por-una-clave-aleatoria-de-al-menos-32-caracteres' > secrets/secret_key
+printf '%s' 'cambia-por-password-smtp' > secrets/smtp_password
+
+# 3. Construir y levantar esperando a que todos los servicios estén saludables
+FRONTEND_PORT=18080 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
+
+# 4. Comprobar estado (migrate en Exited (0), resto healthy) y usuarios no root
+docker compose -f docker-compose.prod.yml --env-file .env.production ps -a
+docker exec finance-prod-backend-1 id -u   # 10001
+docker exec finance-prod-worker-1 id -u    # 10001
+docker exec finance-prod-frontend-1 id -u  # 101
+
+# 5. Comprobar volumen compartido backend <-> worker
+docker exec finance-prod-backend-1 touch /data/uploads/.verify
+docker exec finance-prod-worker-1 sh -c 'test -f /data/uploads/.verify && rm /data/uploads/.verify'
+
+# 6. Comprobar proxy /api/health, fallback SPA, cabeceras CSP, gzip y WebSocket sin sesión
+curl -fsS http://127.0.0.1:18080/api/health
+curl -sI http://127.0.0.1:18080/transactions
+ASSET=$(docker exec finance-prod-frontend-1 sh -c 'ls /usr/share/nginx/html/assets/index-*.js | head -n1 | xargs basename')
+curl -sI -H "Accept-Encoding: gzip" "http://127.0.0.1:18080/assets/$ASSET"
+curl -s -o /dev/null -w "%{http_code}\n" -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  http://127.0.0.1:18080/api/ws   # 403
+
+# 7. Probar apagado ordenado del worker y la API (Exited 0 sin SIGKILL)
+docker compose -f docker-compose.prod.yml --env-file .env.production stop worker backend
+docker compose -f docker-compose.prod.yml --env-file .env.production logs --tail=20 worker backend
+
+# 8. Limpiar contenedores y volúmenes de prueba (y borrar secretos temporales si no son reales)
+docker compose -f docker-compose.prod.yml --env-file .env.production down -v
 ```
 
 ### Variables de entorno principales

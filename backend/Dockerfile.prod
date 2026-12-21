@@ -1,0 +1,56 @@
+# Multi-stage production Dockerfile for backend
+FROM python:3.12-slim AS builder
+
+# Install uv from astral-sh
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/app/.venv
+
+WORKDIR /app
+
+# Copy dependency manifests first for better layer caching
+COPY pyproject.toml uv.lock README.md ./
+
+# Install third-party dependencies in a separate layer
+RUN uv sync --frozen --no-dev --no-install-project
+
+# Copy application source and install the finance package (non-editable)
+COPY src/ ./src/
+RUN uv sync --frozen --no-dev --no-editable
+
+
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    UVICORN_WORKERS=2 \
+    # Restrict proxy header trust to Docker bridge/proxy network CIDR (override in compose)
+    FORWARDED_ALLOW_IPS="172.16.0.0/12"
+
+# Create dedicated non-root system user
+RUN groupadd --system --gid 10001 appgroup \
+    && useradd --system --uid 10001 --gid appgroup --no-create-home --shell /usr/sbin/nologin appuser
+
+WORKDIR /app
+
+# Copy only the virtualenv, application code, and Alembic migrations from builder
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/src /app/src
+COPY alembic.ini ./alembic.ini
+COPY alembic/ ./alembic/
+
+# Ensure writable upload directory for non-root user
+RUN mkdir -p /data/uploads && chown appuser:appgroup /data/uploads
+
+USER appuser
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health', timeout=4).read()"]
+
+# Use exec so uvicorn runs as PID 1 and handles SIGTERM gracefully
+CMD ["sh", "-c", "exec uvicorn finance.main:app --host 0.0.0.0 --port 3000 --workers \"${UVICORN_WORKERS}\" --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS}\""]

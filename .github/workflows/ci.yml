@@ -254,3 +254,94 @@ jobs:
       - name: Tear down E2E stack
         if: always()
         run: docker compose -f docker-compose.e2e.yml down -v
+
+  build-prod-images:
+    name: Build production images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate production Compose config
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production.example config --quiet
+
+      - name: Build backend production image
+        run: docker build -f backend/Dockerfile.prod -t finance-backend:prod backend
+
+      - name: Build frontend production image
+        run: docker build -f backend/frontend/Dockerfile.prod -t finance-frontend:prod backend/frontend
+
+      - name: Verify non-root user and HEALTHCHECK metadata
+        run: |
+          for image in finance-backend:prod finance-frontend:prod; do
+            uid=$(docker run --rm --entrypoint id "$image" -u)
+            echo "$image uid=$uid"
+            test "$uid" != "0"
+
+            hc=$(docker inspect --format '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Test}}{{else}}NONE{{end}}' "$image")
+            echo "$image healthcheck=$hc"
+            test "$hc" != "NONE"
+          done
+
+      - name: Verify runtime healthchecks
+        run: |
+          set -euo pipefail
+          net="ci-prod-smoke"
+          docker network create "$net" >/dev/null
+          docker run -d --name ci-pg --network "$net" \
+            -e POSTGRES_USER=finance -e POSTGRES_PASSWORD=ci_pass -e POSTGRES_DB=finance \
+            postgres:16-alpine >/dev/null
+          docker run -d --name ci-redis --network "$net" redis:7-alpine >/dev/null
+
+          for i in $(seq 1 30); do
+            if docker exec ci-pg pg_isready -U finance -d finance >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          docker run --rm --network "$net" \
+            -e DATABASE_URL=postgresql+asyncpg://finance:ci_pass@ci-pg:5432/finance \
+            finance-backend:prod alembic upgrade head
+
+          docker run -d --name ci-backend --network "$net" --network-alias backend \
+            --health-interval=2s --health-timeout=5s --health-retries=15 --health-start-period=5s \
+            -e APP_ENV=production \
+            -e DATABASE_URL=postgresql+asyncpg://finance:ci_pass@ci-pg:5432/finance \
+            -e REDIS_URL=redis://ci-redis:6379/0 \
+            -e SECRET_KEY=ci-prod-smoke-secret-key-at-least-32-chars \
+            -e SMTP_HOST=localhost -e SMTP_PORT=1025 -e SMTP_USER=ci -e SMTP_PASSWORD=ci \
+            -e MAIL_FROM=noreply@example.com -e FRONTEND_URL=https://finance.example.com \
+            -e IMPORT_UPLOAD_DIR=/data/uploads \
+            finance-backend:prod >/dev/null
+
+          docker run -d --name ci-frontend --network "$net" \
+            --health-interval=2s --health-timeout=5s --health-retries=15 --health-start-period=2s \
+            -e API_UPSTREAM=http://backend:3000 \
+            finance-frontend:prod >/dev/null
+
+          for container in ci-backend ci-frontend; do
+            status="starting"
+            for i in $(seq 1 30); do
+              status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
+              if [ "$status" = "healthy" ]; then
+                break
+              fi
+              sleep 2
+            done
+            echo "$container health=$status"
+            test "$status" = "healthy"
+          done
+
+      - name: Print production smoke logs on failure
+        if: failure()
+        run: |
+          docker logs --tail=50 ci-backend || true
+          docker logs --tail=50 ci-frontend || true
+
+      - name: Clean up production smoke containers
+        if: always()
+        run: |
+          docker rm -f ci-frontend ci-backend ci-redis ci-pg 2>/dev/null || true
+          docker network rm ci-prod-smoke 2>/dev/null || true

@@ -1,0 +1,210 @@
+name: finance-prod
+
+x-backend-env: &backend-env
+  APP_ENV: ${APP_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL_FILE: /run/secrets/database_url
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  SECRET_KEY_FILE: /run/secrets/secret_key
+  SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:?SMTP_USER is required}
+  SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+  MAIL_FROM: ${MAIL_FROM:?MAIL_FROM is required}
+  FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+  IMPORT_UPLOAD_DIR: /data/uploads
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    networks:
+      - finance-internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks:
+      - finance-internal
+
+  migrate:
+    image: finance-backend:prod
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database_url
+    secrets:
+      - database_url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks:
+      - finance-internal
+
+  backend:
+    image: finance-backend:prod
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.28.0.0/24}
+    secrets:
+      - database_url
+      - secret_key
+      - smtp_password
+    volumes:
+      - imports_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/api/health', timeout=4).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    networks:
+      - finance-internal
+      - finance-proxy
+
+  worker:
+    image: finance-backend:prod
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    stop_grace_period: 30s
+    command: ["arq", "finance.worker.settings.WorkerSettings"]
+    environment:
+      <<: *backend-env
+    secrets:
+      - database_url
+      - secret_key
+      - smtp_password
+    volumes:
+      - imports_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "arq", "--check", "finance.worker.settings.WorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    networks:
+      - finance-internal
+
+  frontend:
+    image: finance-frontend:prod
+    build:
+      context: ./backend/frontend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://backend:3000
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    networks:
+      - finance-proxy
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  database_url:
+    file: ./secrets/database_url
+  secret_key:
+    file: ./secrets/secret_key
+  smtp_password:
+    file: ./secrets/smtp_password
+
+volumes:
+  postgres_data:
+  redis_data:
+  imports_data:
+
+networks:
+  finance-internal:
+    driver: bridge
+    internal: true
+  finance-proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

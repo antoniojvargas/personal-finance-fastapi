@@ -594,8 +594,9 @@ async def _process_rows(
         job.inserted = total_inserted
         job.duplicates = total_duplicates
 
-        # Flush after each batch
+        # Commit after each batch so completed work persists on graceful shutdown
         await session.flush()
+        await session.commit()
 
         # Publish progress to Redis Pub/Sub
         await _publish_progress(job)
@@ -719,6 +720,13 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             raise
         else:
             return result
+
+
+async def shutdown_worker(ctx: object) -> None:
+    """Clean up worker Redis and database engine resources on shutdown."""
+    await close_redis_client()
+    await close_worker_engine()
+    logger.info("worker_shutdown_complete")
 
 
 # Worker settings will import this
