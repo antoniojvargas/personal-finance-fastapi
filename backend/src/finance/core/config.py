@@ -48,8 +48,8 @@ class Settings(BaseModel):
     # SMTP / Email
     smtp_host: str
     smtp_port: int = Field(default=587)
-    smtp_user: str
-    smtp_password: str
+    smtp_user: str = Field(default="")
+    smtp_password: str = Field(default="")
     smtp_password_file: str | None = None
     mail_from: str
 
@@ -106,8 +106,8 @@ def _load_raw_settings() -> dict[str, Any]:
         "secret_key_file": _get_env("SECRET_KEY_FILE"),
         "smtp_host": _get_env("SMTP_HOST"),
         "smtp_port": _get_env_int("SMTP_PORT", 587),
-        "smtp_user": _get_env("SMTP_USER"),
-        "smtp_password": _get_env("SMTP_PASSWORD"),
+        "smtp_user": _get_env("SMTP_USER", ""),
+        "smtp_password": _get_env("SMTP_PASSWORD", ""),
         "smtp_password_file": _get_env("SMTP_PASSWORD_FILE"),
         "mail_from": _get_env("MAIL_FROM"),
         "frontend_url": _get_env("FRONTEND_URL"),
@@ -119,7 +119,7 @@ def _load_raw_settings() -> dict[str, Any]:
             "MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR", 20
         ),
         "session_ttl_days": _get_env_int("SESSION_TTL_DAYS", 30),
-        "import_upload_dir": _get_env("IMPORT_UPLOAD_DIR"),
+        "import_upload_dir": _get_env("IMPORT_UPLOAD_DIR", "/data/uploads"),
         "import_max_file_size_mb": _get_env_int("IMPORT_MAX_FILE_SIZE_MB", 5),
     }
 
@@ -144,11 +144,15 @@ def _validate_required_fields(data: dict[str, Any]) -> None:
         "redis_url": "REDIS_URL",
         "secret_key": "SECRET_KEY",
         "smtp_host": "SMTP_HOST",
-        "smtp_user": "SMTP_USER",
-        "smtp_password": "SMTP_PASSWORD",
         "mail_from": "MAIL_FROM",
         "frontend_url": "FRONTEND_URL",
     }
+    if data.get("app_env") not in ("development", "test"):
+        required = {
+            **required,
+            "smtp_user": "SMTP_USER",
+            "smtp_password": "SMTP_PASSWORD",
+        }
     for key, name in required.items():
         if not data.get(key):
             raise ValueError(f"{name} is required")
