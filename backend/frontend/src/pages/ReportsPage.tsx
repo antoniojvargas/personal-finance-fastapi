@@ -16,6 +16,7 @@ import { api, getErrorMessage, isApiError } from '../api/client';
 import { queryKeys } from '../api/keys';
 import type { components } from '../api/types';
 import { EmptyState, Skeleton } from '../components/ui';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { cn } from '../lib/cn';
 import { formatMoney } from '../lib/money';
 import {
@@ -40,22 +41,29 @@ function getDefaultDateTo(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function formatTooltipCurrency(value: unknown, currency: string): string {
+function formatTooltipCurrency(value: unknown, currency: string, compact = false): string {
   const numeric = typeof value === 'number' ? value : Number(value ?? 0);
   if (Number.isNaN(numeric)) return String(value ?? '');
   return new Intl.NumberFormat('es-ES', {
     style: 'currency',
     currency,
+    ...(compact ? { notation: 'compact', maximumFractionDigits: 1 } : {}),
   }).format(numeric);
 }
 
-function SpendingCurrencySection({ group }: { group: CurrencySpendingGroup }) {
+function SpendingCurrencySection({
+  group,
+  isCompact,
+}: {
+  group: CurrencySpendingGroup;
+  isCompact: boolean;
+}) {
   const chartHeight = Math.max(220, group.items.length * 44);
 
   return (
     <div
       data-testid={`spending-currency-${group.currency}`}
-      className="space-y-4 rounded-xl border border-border bg-paper p-5 dark:border-border-dark dark:bg-paper-dark"
+      className="space-y-4 rounded-xl border border-border bg-paper p-4 sm:p-5 dark:border-border-dark dark:bg-paper-dark"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -85,20 +93,31 @@ function SpendingCurrencySection({ group }: { group: CurrencySpendingGroup }) {
           <BarChart
             layout="vertical"
             data={group.items}
-            margin={{ top: 8, right: 24, left: 16, bottom: 8 }}
+            margin={{
+              top: 8,
+              right: isCompact ? 12 : 24,
+              left: isCompact ? 0 : 16,
+              bottom: 8,
+            }}
           >
             <CartesianGrid strokeDasharray="3 3" horizontal={false} opacity={0.3} />
             <XAxis
               type="number"
-              tickFormatter={value => formatTooltipCurrency(value, group.currency)}
-              tick={{ fontSize: 12 }}
+              tickCount={isCompact ? 3 : undefined}
+              tickFormatter={value => formatTooltipCurrency(value, group.currency, isCompact)}
+              tick={{ fontSize: isCompact ? 11 : 12 }}
             />
-            <YAxis type="category" dataKey="category" width={120} tick={{ fontSize: 12 }} />
+            <YAxis
+              type="category"
+              dataKey="category"
+              width={isCompact ? 82 : 120}
+              tick={{ fontSize: isCompact ? 11 : 12 }}
+            />
             <Tooltip formatter={value => [formatTooltipCurrency(value, group.currency), 'Gasto']} />
             <Bar
               dataKey="amountMajor"
               name="Gasto"
-              fill="var(--color-coral, #ef4444)"
+              fill="var(--color-coral, #c81e1e)"
               radius={[0, 4, 4, 0]}
             />
           </BarChart>
@@ -108,38 +127,38 @@ function SpendingCurrencySection({ group }: { group: CurrencySpendingGroup }) {
       {/* Textual table alternative */}
       <div className="overflow-x-auto rounded-lg border border-border dark:border-border-dark">
         <table
-          className="w-full text-sm"
+          className="w-full text-xs sm:text-sm"
           aria-label={`Detalle textual de gasto por categoría en ${group.currency}`}
         >
           <thead className="bg-paper-muted/40 dark:bg-paper-dark/60">
             <tr>
-              <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+              <th className="px-2.5 py-2 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                 Categoría
               </th>
-              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
-                Movimientos
+              <th className="whitespace-nowrap px-2.5 py-2 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
+                Movs.
               </th>
-              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+              <th className="whitespace-nowrap px-2.5 py-2 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                 Importe ({group.currency})
               </th>
-              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
-                % del total
+              <th className="whitespace-nowrap px-2.5 py-2 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
+                % total
               </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border dark:divide-border-dark">
             {group.items.map(item => (
               <tr key={`${group.currency}-${item.category}`}>
-                <td className="px-4 py-2.5 font-medium text-ink dark:text-ink-dark">
+                <td className="px-2.5 py-2 font-medium text-ink sm:px-4 sm:py-2.5 dark:text-ink-dark">
                   {item.category}
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-muted dark:text-ink-muted-dark">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                   {item.count}
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink dark:text-ink-dark">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums text-ink sm:px-4 sm:py-2.5 dark:text-ink-dark">
                   {formatMoney(item.amountMinor, group.currency)}
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-muted dark:text-ink-muted-dark">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                   {item.sharePercent.toFixed(1)}%
                 </td>
               </tr>
@@ -151,11 +170,17 @@ function SpendingCurrencySection({ group }: { group: CurrencySpendingGroup }) {
   );
 }
 
-function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
+function CashflowCurrencySection({
+  group,
+  isCompact,
+}: {
+  group: CurrencyCashflowGroup;
+  isCompact: boolean;
+}) {
   return (
     <div
       data-testid={`cashflow-currency-${group.currency}`}
-      className="space-y-4 rounded-xl border border-border bg-paper p-5 dark:border-border-dark dark:bg-paper-dark"
+      className="space-y-4 rounded-xl border border-border bg-paper p-4 sm:p-5 dark:border-border-dark dark:bg-paper-dark"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -169,7 +194,7 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
       </div>
 
       {/* Per-currency summary */}
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-border bg-paper-muted/30 p-3 dark:border-border-dark dark:bg-paper-dark/40">
           <p className="text-xs text-ink-muted dark:text-ink-muted-dark">Ingresos</p>
           <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-mint dark:text-mint-dark-mode">
@@ -204,12 +229,26 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
         className="h-72 w-full"
       >
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={group.months} margin={{ top: 12, right: 20, left: 12, bottom: 8 }}>
+          <ComposedChart
+            data={group.months}
+            margin={{
+              top: 12,
+              right: isCompact ? 8 : 20,
+              left: isCompact ? 0 : 12,
+              bottom: 8,
+            }}
+          >
             <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
-            <XAxis dataKey="monthLabel" tick={{ fontSize: 12 }} />
+            <XAxis
+              dataKey="monthLabel"
+              interval={isCompact ? 'preserveStartEnd' : 0}
+              minTickGap={isCompact ? 16 : 5}
+              tick={{ fontSize: isCompact ? 11 : 12 }}
+            />
             <YAxis
-              tickFormatter={value => formatTooltipCurrency(value, group.currency)}
-              tick={{ fontSize: 12 }}
+              width={isCompact ? 54 : 80}
+              tickFormatter={value => formatTooltipCurrency(value, group.currency, isCompact)}
+              tick={{ fontSize: isCompact ? 11 : 12 }}
             />
             <Tooltip
               formatter={(value, name) => [
@@ -221,20 +260,20 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
             <Bar
               dataKey="incomeMajor"
               name="Ingresos"
-              fill="var(--color-mint, #10b981)"
+              fill="var(--color-mint, #047857)"
               radius={[4, 4, 0, 0]}
             />
             <Bar
               dataKey="expenseMajor"
               name="Gastos"
-              fill="var(--color-coral, #ef4444)"
+              fill="var(--color-coral, #c81e1e)"
               radius={[4, 4, 0, 0]}
             />
             <Line
               type="monotone"
               dataKey="netMajor"
               name="Neto"
-              stroke="var(--color-sky, #0ea5e9)"
+              stroke="var(--color-sky, #0369a1)"
               strokeWidth={2.5}
               dot={{ r: 3 }}
             />
@@ -245,21 +284,21 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
       {/* Textual table alternative for cashflow */}
       <div className="overflow-x-auto rounded-lg border border-border dark:border-border-dark">
         <table
-          className="w-full text-sm"
+          className="w-full text-xs sm:text-sm"
           aria-label={`Detalle mensual de flujo de caja en ${group.currency}`}
         >
           <thead className="bg-paper-muted/40 dark:bg-paper-dark/60">
             <tr>
-              <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+              <th className="px-2.5 py-2 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                 Mes
               </th>
-              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+              <th className="whitespace-nowrap px-2.5 py-2 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                 Ingresos
               </th>
-              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+              <th className="whitespace-nowrap px-2.5 py-2 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                 Gastos
               </th>
-              <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted dark:text-ink-muted-dark">
+              <th className="whitespace-nowrap px-2.5 py-2 text-right text-xs font-semibold uppercase tracking-wider text-ink-muted sm:px-4 sm:py-2.5 dark:text-ink-muted-dark">
                 Neto
               </th>
             </tr>
@@ -267,16 +306,18 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
           <tbody className="divide-y divide-border dark:divide-border-dark">
             {group.months.map(row => (
               <tr key={`${group.currency}-${row.month}`}>
-                <td className="px-4 py-2.5 font-medium text-ink dark:text-ink-dark">{row.month}</td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-mint dark:text-mint-dark-mode">
+                <td className="whitespace-nowrap px-2.5 py-2 font-medium text-ink sm:px-4 sm:py-2.5 dark:text-ink-dark">
+                  {row.month}
+                </td>
+                <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums text-mint sm:px-4 sm:py-2.5 dark:text-mint-dark-mode">
                   {formatMoney(row.incomeMinor, group.currency)}
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums text-coral dark:text-coral-dark-mode">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono tabular-nums text-coral sm:px-4 sm:py-2.5 dark:text-coral-dark-mode">
                   {formatMoney(row.expenseMinor, group.currency)}
                 </td>
                 <td
                   className={cn(
-                    'px-4 py-2.5 text-right font-mono font-semibold tabular-nums',
+                    'whitespace-nowrap px-2.5 py-2 text-right font-mono font-semibold tabular-nums sm:px-4 sm:py-2.5',
                     row.netMinor >= 0
                       ? 'text-mint dark:text-mint-dark-mode'
                       : 'text-coral dark:text-coral-dark-mode'
@@ -298,6 +339,7 @@ function CashflowCurrencySection({ group }: { group: CurrencyCashflowGroup }) {
  * monthly cashflow (income/expense bars + net line), separated by currency.
  */
 export default function ReportsPage() {
+  const isCompact = useMediaQuery('(max-width: 639px)');
   const [dateFrom, setDateFrom] = useState<string>(getDefaultDateFrom);
   const [dateTo, setDateTo] = useState<string>(getDefaultDateTo);
   const [months, setMonths] = useState<number>(12);
@@ -362,7 +404,7 @@ export default function ReportsPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
           <div>
             <label
               htmlFor="reports-from"
@@ -376,7 +418,7 @@ export default function ReportsPage() {
               value={dateFrom}
               max={dateTo}
               onChange={event => setDateFrom(event.target.value)}
-              className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+              className="w-full rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky sm:w-auto dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
             />
           </div>
 
@@ -393,7 +435,7 @@ export default function ReportsPage() {
               value={dateTo}
               min={dateFrom}
               onChange={event => setDateTo(event.target.value)}
-              className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+              className="w-full rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky sm:w-auto dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
             />
           </div>
 
@@ -408,7 +450,7 @@ export default function ReportsPage() {
               id="reports-months"
               value={months}
               onChange={event => setMonths(Number(event.target.value))}
-              className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+              className="w-full rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky sm:w-auto dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
             >
               {CASHFLOW_MONTH_OPTIONS.map(option => (
                 <option key={option} value={option}>
@@ -430,7 +472,7 @@ export default function ReportsPage() {
                 id="reports-currency"
                 value={currencyFilter}
                 onChange={event => setCurrencyFilter(event.target.value)}
-                className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
+                className="w-full rounded-lg border border-border bg-paper px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-sky sm:w-auto dark:border-border-dark dark:bg-paper-dark dark:text-ink-dark"
               >
                 <option value="">Todas las monedas</option>
                 {availableCurrencies.map(code => (
@@ -472,7 +514,7 @@ export default function ReportsPage() {
         ) : (
           <div className="space-y-6">
             {spendingGroups.map(group => (
-              <SpendingCurrencySection key={group.currency} group={group} />
+              <SpendingCurrencySection key={group.currency} group={group} isCompact={isCompact} />
             ))}
           </div>
         )}
@@ -506,7 +548,7 @@ export default function ReportsPage() {
         ) : (
           <div className="space-y-6">
             {cashflowGroups.map(group => (
-              <CashflowCurrencySection key={group.currency} group={group} />
+              <CashflowCurrencySection key={group.currency} group={group} isCompact={isCompact} />
             ))}
           </div>
         )}

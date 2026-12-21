@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, UIEvent } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -27,6 +27,7 @@ import {
   Toast,
   type ToastVariant,
 } from '../components/ui';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { cn } from '../lib/cn';
 
 type Transaction = components['schemas']['TransactionOut'];
@@ -130,6 +131,7 @@ interface CategoryMutationContext {
 
 const PAGE_SIZE = 25;
 const ROW_HEIGHT = 76;
+const MOBILE_CARD_HEIGHT = 104;
 const MAX_LIST_HEIGHT = 600;
 const LOAD_MORE_THRESHOLD = 240;
 
@@ -259,7 +261,6 @@ const fieldClassName =
 interface TransactionRowProps {
   transaction: Transaction;
   accountName: string;
-  categoryName: string;
   categoryOptions: CategoryOption[];
   currency: string;
   isCategorySaving: boolean;
@@ -271,7 +272,6 @@ interface TransactionRowProps {
 function TransactionRow({
   transaction,
   accountName,
-  categoryName,
   categoryOptions,
   currency,
   isCategorySaving,
@@ -281,15 +281,18 @@ function TransactionRow({
   const isTransfer = transaction.transfer_id !== null;
 
   return (
-    <div className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border px-4 text-sm transition-colors hover:bg-paper-muted/50 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:hover:bg-paper-muted-dark/30">
-      <time
-        dateTime={transaction.booked_on}
-        className="whitespace-nowrap text-sm text-ink-muted dark:text-ink-muted-dark"
-      >
-        {formatDate(transaction.booked_on)}
-      </time>
+    <article
+      data-testid="transaction-row"
+      className="grid h-full grid-cols-[minmax(0,1fr)_auto_auto] grid-rows-[auto_auto] items-center gap-x-2 gap-y-2 rounded-xl border border-border bg-paper px-3.5 py-2.5 text-sm transition-colors hover:bg-paper-muted/50 md:h-[76px] md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] md:grid-rows-1 md:gap-3 md:rounded-none md:border-0 md:border-b md:px-4 md:py-0 dark:border-border-dark dark:bg-paper-dark dark:hover:bg-paper-muted-dark/30"
+    >
+      <div className="col-start-1 row-start-2 flex min-w-0 items-center gap-1.5 text-xs text-ink-muted md:col-start-1 md:row-start-1 md:text-sm dark:text-ink-muted-dark">
+        <time dateTime={transaction.booked_on} className="whitespace-nowrap">
+          {formatDate(transaction.booked_on)}
+        </time>
+        <span className="truncate md:hidden">· {accountName}</span>
+      </div>
 
-      <div className="min-w-0">
+      <div className="col-start-1 row-start-1 min-w-0 md:col-start-2">
         <div className="flex min-w-0 items-center gap-2">
           <p className="truncate font-medium text-ink dark:text-ink-dark">
             {transaction.description}
@@ -300,15 +303,14 @@ function TransactionRow({
             </span>
           )}
         </div>
-        <p className="h-4 truncate text-xs text-ink-muted dark:text-ink-muted-dark">
-          <span className="md:hidden">
-            {categoryName} · {accountName}
-          </span>
-          {transaction.notes && <span className="hidden md:inline">{transaction.notes}</span>}
-        </p>
+        {transaction.notes && (
+          <p className="hidden h-4 truncate text-xs text-ink-muted md:block dark:text-ink-muted-dark">
+            {transaction.notes}
+          </p>
+        )}
       </div>
 
-      <div className="hidden min-w-0 md:block">
+      <div className="col-span-2 col-start-2 row-start-2 min-w-0 justify-self-end md:col-span-1 md:col-start-3 md:row-start-1 md:justify-self-stretch">
         <select
           aria-label={`Categoría de ${transaction.description}`}
           value={transaction.category_id ?? ''}
@@ -325,11 +327,11 @@ function TransactionRow({
         </select>
       </div>
 
-      <div className="hidden min-w-0 md:block">
+      <div className="hidden min-w-0 md:col-start-4 md:row-start-1 md:block">
         <p className="truncate text-sm text-ink-muted dark:text-ink-muted-dark">{accountName}</p>
       </div>
 
-      <div className="justify-self-end">
+      <div className="col-start-2 row-start-1 justify-self-end md:col-start-5">
         <Amount
           amountMinor={transaction.amount_minor}
           currency={currency}
@@ -337,7 +339,7 @@ function TransactionRow({
         />
       </div>
 
-      <div className="justify-self-end">
+      <div className="col-start-3 row-start-1 justify-self-end md:col-start-6">
         <Button
           variant="ghost"
           size="sm"
@@ -361,7 +363,7 @@ function TransactionRow({
           </svg>
         </Button>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -976,7 +978,7 @@ export default function TransactionsPage() {
     staleTime: 60_000,
   });
 
-  const { options: categoryOptions, namesById: categoryNames } = useMemo(
+  const { options: categoryOptions } = useMemo(
     () => flattenCategories(categoriesData ?? []),
     [categoriesData]
   );
@@ -1080,14 +1082,21 @@ export default function TransactionsPage() {
     },
   });
 
+  const isMobile = useMediaQuery('(max-width: 767px)');
+  const rowHeight = isMobile ? MOBILE_CARD_HEIGHT : ROW_HEIGHT;
+
   // The virtualizer intentionally returns non-memoizable functions; the React Compiler skips this component.
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: transactions.length,
     getScrollElement: () => scrollElementRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 5,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
 
   function updateFilters(updates: Record<string, string | null | undefined>) {
     setSearchParams(
@@ -1206,7 +1215,7 @@ export default function TransactionsPage() {
       ? getErrorMessage(error)
       : 'No se pudieron cargar más transacciones.'
     : scrollError;
-  const listViewportHeight = Math.min(transactions.length * ROW_HEIGHT, MAX_LIST_HEIGHT);
+  const listViewportHeight = Math.min(transactions.length * rowHeight, MAX_LIST_HEIGHT);
   const virtualRows = rowVirtualizer.getVirtualItems();
   const isLoadingMore = isFetchingNextPage;
 
@@ -1388,10 +1397,10 @@ export default function TransactionsPage() {
 
       {isLoading ? (
         <div
-          className="overflow-hidden rounded-xl border border-border bg-paper dark:border-border-dark dark:bg-paper-dark"
+          className="space-y-2.5 md:space-y-0 md:overflow-hidden md:rounded-xl md:border md:border-border md:bg-paper dark:md:border-border-dark dark:md:bg-paper-dark"
           aria-busy="true"
         >
-          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] gap-3 border-b border-border px-4 py-3 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark">
+          <div className="hidden gap-3 border-b border-border px-4 py-3 md:grid md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark">
             <Skeleton className="h-3 w-16" />
             <Skeleton className="h-3 w-28" />
             <Skeleton className="h-3 w-16 justify-self-end" />
@@ -1399,7 +1408,7 @@ export default function TransactionsPage() {
           {[0, 1, 2, 3, 4].map(index => (
             <div
               key={index}
-              className="grid h-[76px] grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border px-4 last:border-b-0 md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark"
+              className="grid h-[94px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border bg-paper px-3.5 py-2.5 md:h-[76px] md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] md:rounded-none md:border-0 md:border-b md:px-4 md:py-0 md:last:border-b-0 dark:border-border-dark dark:bg-paper-dark"
             >
               <Skeleton className="h-3 w-20" />
               <Skeleton className="h-4 w-2/3" />
@@ -1452,16 +1461,19 @@ export default function TransactionsPage() {
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-paper dark:border-border-dark dark:bg-paper-dark">
+        <div className="md:overflow-hidden md:rounded-xl md:border md:border-border md:bg-paper dark:md:border-border-dark dark:md:bg-paper-dark">
           {isFetching && !isLoadingMore && (
             <div className="h-1 animate-pulse bg-sky" aria-hidden="true" />
           )}
 
-          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto_2rem] items-center gap-3 border-b border-border bg-paper-muted/50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:bg-paper-muted-dark/40 dark:text-ink-muted-dark">
+          <div
+            data-testid="transactions-table-header"
+            className="hidden items-center gap-3 border-b border-border bg-paper-muted/50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-muted md:grid md:grid-cols-[6.5rem_minmax(0,1fr)_10rem_10rem_9rem_2rem] dark:border-border-dark dark:bg-paper-muted-dark/40 dark:text-ink-muted-dark"
+          >
             <span>Fecha</span>
             <span>Descripción</span>
-            <span className="hidden md:block">Categoría</span>
-            <span className="hidden md:block">Cuenta</span>
+            <span>Categoría</span>
+            <span>Cuenta</span>
             <span className="justify-self-end">Importe</span>
             <span className="sr-only">Acciones</span>
           </div>
@@ -1486,9 +1498,6 @@ export default function TransactionsPage() {
                 if (!transaction) return null;
                 const account = accountsById.get(transaction.account_id);
                 const accountName = account?.name ?? 'Cuenta desconocida';
-                const categoryName = transaction.category_id
-                  ? (categoryNames.get(transaction.category_id) ?? 'Categoría desconocida')
-                  : 'Sin categorizar';
                 const currency = account?.currency ?? 'EUR';
 
                 return (
@@ -1496,16 +1505,15 @@ export default function TransactionsPage() {
                     key={transaction.id}
                     role="listitem"
                     data-index={virtualRow.index}
-                    className="absolute left-0 top-0 w-full"
+                    className="absolute left-0 top-0 w-full pb-2.5 md:pb-0"
                     style={{
-                      height: `${ROW_HEIGHT}px`,
+                      height: `${rowHeight}px`,
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                   >
                     <TransactionRow
                       transaction={transaction}
                       accountName={accountName}
-                      categoryName={categoryName}
                       categoryOptions={categoryOptions}
                       currency={currency}
                       isCategorySaving={
