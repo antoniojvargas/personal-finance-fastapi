@@ -128,6 +128,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     restart: unless-stopped
+    stop_grace_period: 30s
     command: ["arq", "finance.worker.settings.WorkerSettings"]
     environment:
       <<: *backend-env

@@ -31,6 +31,25 @@ router = APIRouter(
 # Global Redis client for Pub/Sub
 _redis_client: redis.Redis | None = None
 
+# Active WebSocket connections for graceful shutdown
+_active_connections: set[WebSocket] = set()
+
+
+async def close_all_connections(
+    code: int = status.WS_1001_GOING_AWAY,
+    reason: str = "Server shutting down",
+) -> None:
+    """Close all active WebSocket connections during graceful shutdown."""
+    connections = list(_active_connections)
+    _active_connections.clear()
+    if not connections:
+        return
+
+    logger.info("websocket_closing_all", count=len(connections), code=code)
+    for ws in connections:
+        with suppress(Exception):
+            await ws.close(code=code, reason=reason)
+
 
 async def get_redis_client() -> redis.Redis:
     """Get or create Redis client for Pub/Sub."""
@@ -231,6 +250,7 @@ async def websocket_endpoint(
     Sends periodic pings every 25s, closes if no pong within 10s.
     """
     await websocket.accept()
+    _active_connections.add(websocket)
     client_host = websocket.client.host if websocket.client else "unknown"
     logger.info("websocket_connected", user_id=str(user.id), client=client_host)
 
@@ -267,5 +287,6 @@ async def websocket_endpoint(
         with suppress(Exception):
             await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
     finally:
+        _active_connections.discard(websocket)
         await _unsubscribe_channels(pubsub, str(user.id))
         logger.info("websocket_disconnected", user_id=str(user.id))

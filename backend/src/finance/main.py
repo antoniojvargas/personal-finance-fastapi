@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
@@ -27,6 +27,10 @@ from finance.modules.imports.router import router as imports_router
 from finance.modules.reports.router import router as reports_router
 from finance.modules.transactions.router import router as transactions_router
 from finance.modules.transfers.router import router as transfers_router
+from finance.modules.websocket.router import (
+    close_all_connections,
+    close_redis_client,
+)
 from finance.modules.websocket.router import router as websocket_router
 
 
@@ -65,6 +69,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("application_startup")
     yield
     # Shutdown
+    await close_all_connections(code=status.WS_1001_GOING_AWAY, reason="Server shutting down")
+    await close_redis_client()
     await close_db()
     logger.info("application_shutdown")
 
