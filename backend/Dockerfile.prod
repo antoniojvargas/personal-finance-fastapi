@@ -36,9 +36,11 @@ RUN groupadd --system --gid 10001 appgroup \
 
 WORKDIR /app
 
-# Copy only the virtualenv and application code from builder
+# Copy only the virtualenv, application code, and Alembic migrations from builder
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
+COPY alembic.ini ./alembic.ini
+COPY alembic/ ./alembic/
 
 # Ensure writable upload directory for non-root user
 RUN mkdir -p /data/uploads && chown appuser:appgroup /data/uploads
