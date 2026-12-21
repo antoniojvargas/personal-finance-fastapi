@@ -70,20 +70,64 @@ La aplicación estará disponible en:
 - **API docs**: http://localhost:3000/api/docs
 - **Emails (Mailpit)**: http://localhost:8025
 
-### Comandos útiles (Makefile)
+### Capturas
+
+| Login | Movimientos (desktop) |
+|---|---|
+| ![Pantalla de inicio de sesión](docs/screenshots/login.png) | ![Tabla de movimientos](docs/screenshots/transactions.png) |
+
+| Importación CSV (progreso en vivo) | Movimientos (móvil 360 px) |
+|---|---|
+| ![Asistente de importación CSV](docs/screenshots/imports.png) | ![Tarjetas de movimientos a 360 px](docs/screenshots/transactions-mobile.png) |
+
+#### Informes (gasto por categoría + flujo de caja mensual)
+
+![Informes financieros](docs/screenshots/reports.png)
+
+### Comandos útiles
+
+#### Makefile
+
+| Comando | Descripción |
+|---|---|
+| `make up` | Levantar el entorno de desarrollo (`docker compose up --build -d`) |
+| `make down` | Parar y limpiar contenedores y volúmenes de desarrollo |
+| `make logs` | Seguir los logs de todos los servicios en tiempo real |
+| `make migrate` | Ejecutar migraciones Alembic (`alembic upgrade head`) |
+| `make revision msg="mensaje"` | Generar una nueva migración Alembic (`--autogenerate`) |
+| `make seed` | Poblar la base de datos con datos de demostración |
+| `make test` | Ejecutar tests backend con cobertura |
+| `make test-frontend` | Ejecutar tests frontend (Vitest) |
+| `make test-e2e` | Ejecutar tests E2E (Playwright) |
+| `make lint` | Ejecutar linters y typecheck (`ruff`, `mypy`, `eslint`) |
+| `make format` | Formatear código backend y frontend (`ruff format`, `prettier`) |
+| `make prod-up` | Levantar la pila de producción (`docker-compose.prod.yml`) |
+| `make prod-down` | Apagar y limpiar la pila de producción |
+| `make prod-logs` | Seguir los logs de la pila de producción |
+
+#### Comandos directos frecuentes
 
 ```bash
-make up           # Iniciar servicios
-make down         # Parar y limpiar volúmenes
-make logs         # Ver logs en tiempo real
-make migrate      # Ejecutar migraciones de BD
-make revision msg="mensaje"  # Nueva migración Alembic
-make seed         # Poblar BD con datos demo
-make test         # Tests backend
-make test-frontend # Tests frontend
-make lint         # Linting (backend + frontend)
-make format       # Formateo de código
-make help         # Ver todos los comandos
+# Backend (desde backend/)
+uv run ruff check . && uv run ruff format --check . && uv run mypy .
+uv run pytest --cov=finance --cov-report=term-missing --cov-branch
+uv run python -m finance.export_openapi   # Exportar backend/openapi.json
+
+# Frontend (desde backend/frontend/)
+npm run lint && npm run format:check && npm run typecheck
+npm run test:coverage
+npm run build:analyze                     # Generar reporte rollup-plugin-visualizer en dist/stats.html
+npm run generate:types                    # Regenerar src/api/types.ts desde ../openapi.json
+
+# E2E (desde e2e/)
+npm test
+npm run test:smoke
+npm run report
+
+# Producción (desde la raíz)
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
+docker compose -f docker-compose.prod.yml --env-file .env.production stop worker backend
+docker compose -f docker-compose.prod.yml --env-file .env.production down -v
 ```
 
 ### Tests
@@ -255,12 +299,35 @@ docker compose -f docker-compose.prod.yml --env-file .env.production logs --tail
 docker compose -f docker-compose.prod.yml --env-file .env.production down -v
 ```
 
-### Variables de entorno principales
+### Variables de entorno
 
-Ver `.env.example` para la lista completa. Las obligatorias son:
+Ver `.env.example` (desarrollo) y `.env.production.example` (producción, sin secretos). En producción los secretos se montan como Docker secrets y se leen mediante las variantes `*_FILE`.
 
-- `DATABASE_URL` - Conexión a PostgreSQL (asyncpg)
-- `REDIS_URL` - Conexión a Redis
-- `SECRET_KEY` - Clave secreta (mín. 32 caracteres)
-- `FRONTEND_URL` - URL del frontend para CORS y cookies
-- `SMTP_*` - Configuración de email (Mailpit en dev)
+| Variable | Obligatoria | Default | Secreto (`*_FILE`) | Descripción |
+|---|---|---|---|---|
+| `APP_ENV` | No | `development` | — | Entorno: `development`, `staging`, `production` o `test` |
+| `LOG_LEVEL` | No | `INFO` | — | Nivel de logging estructurado (`structlog`) |
+| `POSTGRES_USER` | Compose | — | — | Usuario de PostgreSQL |
+| `POSTGRES_PASSWORD` | Compose (dev/prod) | — | `POSTGRES_PASSWORD_FILE` | Contraseña del contenedor PostgreSQL |
+| `POSTGRES_DB` | Compose | — | — | Nombre de la base de datos |
+| `DATABASE_URL` | Sí | — | `DATABASE_URL_FILE` | DSN async de PostgreSQL (`postgresql+asyncpg://...`) |
+| `REDIS_URL` | Sí | — | `REDIS_URL_FILE` | URL de conexión a Redis (sesiones, colas, Pub/Sub) |
+| `SECRET_KEY` | Sí | — | `SECRET_KEY_FILE` | Clave secreta de la app (mínimo 32 caracteres) |
+| `SMTP_HOST` | Sí | — | — | Servidor SMTP (`mailpit` en dev/e2e) |
+| `SMTP_PORT` | No | `587` | — | Puerto SMTP (`1025` en Mailpit) |
+| `SMTP_USER` | Sí | — | — | Usuario SMTP |
+| `SMTP_PASSWORD` | Sí | — | `SMTP_PASSWORD_FILE` | Contraseña SMTP |
+| `MAIL_FROM` | Sí | — | — | Dirección remitente de los magic links |
+| `MAILER_BACKEND` | No | auto | — | En `APP_ENV=test`, usar `smtp` para enviar correo real (E2E/Mailpit) |
+| `FRONTEND_URL` | Sí | — | — | URL pública del frontend (CORS, Origin de WS y enlace mágico) |
+| `FRONTEND_PORT` | No | `8080` | — | Puerto del host publicado por Nginx en `docker-compose.prod.yml` |
+| `VITE_PROXY_TARGET` | Dev/E2E | `http://localhost:3000` | — | Destino del proxy `/api` en Vite dev server |
+| `API_UPSTREAM` | Prod frontend | `http://backend:3000` | — | Upstream del proxy `/api/` y `/api/ws` en Nginx |
+| `UVICORN_WORKERS` | No | `2` | — | Número de workers de Uvicorn en `backend/Dockerfile.prod` |
+| `FORWARDED_ALLOW_IPS` | No | `172.16.0.0/12` | — | CIDRs/IPs del proxy de confianza (`172.28.0.0/24` en prod compose) |
+| `IMPORT_UPLOAD_DIR` | No* | `/data/uploads` | — | Directorio compartido entre API y worker (*definir explícitamente en env) |
+| `IMPORT_MAX_FILE_SIZE_MB` | No | `5` | — | Tamaño máximo de archivo CSV permitido |
+| `MAGIC_LINK_TTL_MINUTES` | No | `15` | — | Validez del token de magic link en minutos |
+| `MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR` | No | `5` | — | Límite de solicitudes de magic link por email/hora |
+| `MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR` | No | `20` | — | Límite de solicitudes de magic link por IP/hora |
+| `SESSION_TTL_DAYS` | No | `30` | — | Duración deslizante de la sesión en Redis (días) |

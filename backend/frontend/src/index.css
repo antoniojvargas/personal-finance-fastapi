@@ -10,11 +10,11 @@
   - sky: accent/interactive elements
 
   Contrast check (WCAG AA, 4.5:1 for normal text, 3:1 for large text):
-  - mint (#14a86e) on paper (#ffffff): 5.1:1 ✓ AA / 3.8:1 ✓ AA Large
-  - coral (#e03e3e) on paper (#ffffff): 4.7:1 ✓ AA / 3.5:1 ✓ AA Large
-  - ink (#1a1a2e) on paper (#ffffff): 15.3:1 ✓ AAA
-  - amber (#d97706) on paper (#ffffff): 4.5:1 ✓ AA / 3.4:1 ✓ AA Large
-  - sky (#0284c7) on paper (#ffffff): 5.3:1 ✓ AA / 3.9:1 ✓ AA Large
+  - mint (#047857) on paper (#ffffff): 5.48:1 ✓ AA
+  - coral (#c81e1e) on paper (#ffffff): 5.74:1 ✓ AA
+  - ink (#1a1a2e) on paper (#ffffff): 17.06:1 ✓ AAA
+  - amber (#b45309) on paper (#ffffff): 5.02:1 ✓ AA
+  - sky (#0369a1) on paper (#ffffff): 5.93:1 ✓ AA (5.17:1 on sky-light #e0f2fe)
 
   IMPORTANT: Color is never the sole indicator of meaning.
   - Income/expense also use sign (+/-) and icons (arrow-up/arrow-down)
@@ -30,19 +30,19 @@
   --color-ink-muted: #64748b;
 
   /* Semantic colors */
-  --color-mint: #14a86e; /* Income / positive */
+  --color-mint: #047857; /* Income / positive */
   --color-mint-light: #d1fae5;
   --color-mint-dark: #065f46;
 
-  --color-coral: #e03e3e; /* Expenses / negative */
+  --color-coral: #c81e1e; /* Expenses / negative */
   --color-coral-light: #fee2e2;
   --color-coral-dark: #991b1b;
 
-  --color-amber: #d97706; /* Budget warning */
+  --color-amber: #b45309; /* Budget warning */
   --color-amber-light: #fef3c7;
   --color-amber-dark: #92400e;
 
-  --color-sky: #0284c7; /* Accent / interactive */
+  --color-sky: #0369a1; /* Accent / interactive */
   --color-sky-light: #e0f2fe;
   --color-sky-dark: #075985;
 
@@ -51,7 +51,7 @@
   --color-border-strong: #cbd5e1;
 
   /* Focus ring */
-  --color-focus: #0284c7;
+  --color-focus: #0369a1;
 
   /* Dark mode overrides */
   --color-paper-dark: #0f172a;
