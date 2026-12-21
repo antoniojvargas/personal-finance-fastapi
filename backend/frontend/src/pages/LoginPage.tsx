@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -108,7 +107,7 @@ export default function LoginPage() {
           <p className="text-ink-muted dark:text-ink-muted-dark mt-1">
             {submittedEmail
               ? 'Te enviamos un enlace de acceso'
-              : 'Inicia sesión con tu correo electrónico'}
+              : 'Inicia sesión o crea tu cuenta con tu correo'}
           </p>
         </div>
 
@@ -253,10 +252,7 @@ export default function LoginPage() {
 
         {/* Footer */}
         <p className="mt-6 text-center text-sm text-ink-muted dark:text-ink-muted-dark">
-          ¿No tienes cuenta?{' '}
-          <Link to="/register" className="text-sky hover:underline font-medium">
-            Regístrate
-          </Link>
+          ¿Primera vez aquí? Introduce tu correo y crearemos tu cuenta automáticamente.
         </p>
       </div>
     </div>

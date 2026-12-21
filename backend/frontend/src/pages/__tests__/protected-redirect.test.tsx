@@ -67,7 +67,7 @@ it('redirects to /login when the protected loader gets a 401', async () => {
       expect(container.querySelector('#email')).not.toBeNull();
     });
 
-    expect(container.textContent).toContain('Inicia sesión con tu correo electrónico');
+    expect(container.textContent).toContain('Inicia sesión o crea tu cuenta con tu correo');
     expect(meRequests).toBeGreaterThanOrEqual(1);
   } finally {
     act(() => {

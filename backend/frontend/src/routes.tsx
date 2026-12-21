@@ -102,6 +102,10 @@ export const router = createBrowserRouter([
             loader: redirectIfAuthenticated,
           },
           {
+            path: '/register',
+            loader: () => redirect('/login'),
+          },
+          {
             path: '/auth/verify',
             Component: AuthVerifyPage,
             loader: redirectIfAuthenticated,
