@@ -115,18 +115,19 @@ async def websocket_url(test_app: FastAPI, websocket_port: int) -> AsyncGenerato
         await task
 
 
-async def _wait_for_subscription(redis_url: str, user_id: str, timeout: float = 2.0) -> None:
+async def _wait_for_subscription(redis_url: str, user_id: str) -> None:
     """Wait until the WebSocket handler subscribed to the user's Redis channels."""
     import redis.asyncio as redis
 
     client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
     try:
-        deadline = asyncio.get_running_loop().time() + timeout
-        while asyncio.get_running_loop().time() < deadline:
-            result = await client.pubsub_numsub(f"import:{user_id}")
-            if result and result[0][1] > 0:
-                return
-            await asyncio.sleep(0.02)
+        async with asyncio.timeout(2.0):
+            while True:
+                result = await client.pubsub_numsub(f"import:{user_id}")
+                if result and result[0][1] > 0:
+                    return
+                await asyncio.sleep(0.02)
+    except TimeoutError:
         pytest.fail("WebSocket did not subscribe to Redis channel in time")
     finally:
         await client.aclose()

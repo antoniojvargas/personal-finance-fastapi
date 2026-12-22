@@ -226,7 +226,7 @@ def create_app() -> FastAPI:
     # Health check
     @app.get("/api/health")
     async def health() -> Response:
-        result = await health_check(timeout=2.0)
+        result = await health_check()
         status_code = 200 if result.status == HealthStatus.HEALTHY else 503
 
         return Response(
