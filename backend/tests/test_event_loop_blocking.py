@@ -7,9 +7,12 @@ import gc
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+import sys
+import threading
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
+from functools import wraps
 from pathlib import Path
 from uuid import UUID
 
@@ -25,6 +28,13 @@ from finance.modules.transactions.models import Transaction
 from finance.worker.jobs import process_csv_import
 
 _SLOW_CALLBACK_RE = re.compile(r"Executing .+ took \d+\.\d+ seconds")
+
+
+def _is_coverage_active() -> bool:
+    """Return True when Python tracing or sys.monitoring coverage slows callbacks."""
+    if sys.gettrace() is not None:
+        return True
+    return sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID) is not None
 
 
 class _SlowCallbackHandler(logging.Handler):
@@ -62,6 +72,24 @@ async def capture_slow_callbacks() -> AsyncIterator[list[str]]:
     finally:
         logger.removeHandler(handler)
         logger.setLevel(previous_level)
+
+
+def _record_threads[**P, R](fn: Callable[P, R], seen_threads: list[int]) -> Callable[P, R]:
+    """Wrap a sync helper to record which OS thread executes it."""
+
+    @wraps(fn)
+    def _wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
+        seen_threads.append(threading.get_ident())
+        return fn(*args, **kwargs)
+
+    return _wrapped
+
+
+def _assert_no_slow_callbacks(label: str, messages: list[str]) -> None:
+    """Enforce the 50 ms wall-clock budget when coverage instrumentation is not active."""
+    if _is_coverage_active():
+        return
+    assert not messages, f"Slow callbacks during {label}:\n" + "\n".join(messages)
 
 
 async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> tuple[str, UUID]:
@@ -122,23 +150,31 @@ def _build_large_csv(row_count: int) -> bytes:
 async def test_import_preview_does_not_block_event_loop(
     async_client: AsyncClient,
     in_memory_mailer: InMemoryMailer,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CSV preview parsing (4.3 MiB) and HTTP endpoint must not trigger slow callbacks."""
-    from finance.modules.imports.router import _parse_csv_preview
+    """CSV preview parsing (4.3 MiB) and HTTP endpoint must run off the event loop."""
+    from finance.modules.imports import router as imports_router
+
+    loop_thread = threading.get_ident()
+    preview_threads: list[int] = []
+    monkeypatch.setattr(
+        imports_router,
+        "_parse_csv_preview_sync",
+        _record_threads(imports_router._parse_csv_preview_sync, preview_threads),
+    )
 
     cookie, _ = await _login_user(async_client, in_memory_mailer, "preview-loop@test.com")
     large_csv = _build_large_csv(60000)
 
     async with capture_slow_callbacks() as parse_slow_callbacks:
-        headers, rows, encoding, delimiter = await _parse_csv_preview(large_csv)
+        headers, rows, encoding, delimiter = await imports_router._parse_csv_preview(large_csv)
 
     assert headers == ["Fecha", "Concepto", "Importe"]
     assert len(rows) == 20
     assert encoding in ("cp1252", "latin-1", "utf-8")
     assert delimiter == ";"
-    assert not parse_slow_callbacks, "Slow callbacks during _parse_csv_preview:\n" + "\n".join(
-        parse_slow_callbacks
-    )
+    assert preview_threads and all(tid != loop_thread for tid in preview_threads)
+    _assert_no_slow_callbacks("_parse_csv_preview", parse_slow_callbacks)
 
     http_csv = _build_large_csv(5000)
     async with capture_slow_callbacks() as http_slow_callbacks:
@@ -150,9 +186,9 @@ async def test_import_preview_does_not_block_event_loop(
 
     assert resp.status_code == 200
     assert len(resp.json()["rows"]) == 20
-    assert not http_slow_callbacks, (
-        "Slow callbacks during POST /api/imports/preview:\n" + "\n".join(http_slow_callbacks)
-    )
+    assert len(preview_threads) == 2
+    assert all(tid != loop_thread for tid in preview_threads)
+    _assert_no_slow_callbacks("POST /api/imports/preview", http_slow_callbacks)
 
 
 @pytest.mark.asyncio
@@ -160,8 +196,32 @@ async def test_create_import_and_worker_do_not_block_event_loop(
     async_client: AsyncClient,
     in_memory_mailer: InMemoryMailer,
     session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """POST /api/imports and 30k-row process_csv_import must not trigger slow callbacks."""
+    """POST /api/imports and 30k-row process_csv_import must run CPU work off the loop."""
+    from finance.modules.imports import router as imports_router
+    from finance.worker import jobs as worker_jobs
+
+    loop_thread = threading.get_ident()
+    detect_threads: list[int] = []
+    parse_threads: list[int] = []
+    batch_threads: list[int] = []
+    monkeypatch.setattr(
+        imports_router,
+        "detect_encoding_and_delimiter",
+        _record_threads(imports_router.detect_encoding_and_delimiter, detect_threads),
+    )
+    monkeypatch.setattr(
+        worker_jobs,
+        "_parse_csv_bytes_sync",
+        _record_threads(worker_jobs._parse_csv_bytes_sync, parse_threads),
+    )
+    monkeypatch.setattr(
+        worker_jobs,
+        "_prepare_batch_sync",
+        _record_threads(worker_jobs._prepare_batch_sync, batch_threads),
+    )
+
     cookie, user_id = await _login_user(async_client, in_memory_mailer, "import-loop@test.com")
     account_id = await _create_account(async_client, cookie)
     upload_csv = _build_large_csv(5000)
@@ -176,9 +236,8 @@ async def test_create_import_and_worker_do_not_block_event_loop(
         )
 
     assert resp.status_code == 202
-    assert not upload_slow_callbacks, "Slow callbacks during POST /api/imports:\n" + "\n".join(
-        upload_slow_callbacks
-    )
+    assert detect_threads and all(tid != loop_thread for tid in detect_threads)
+    _assert_no_slow_callbacks("POST /api/imports", upload_slow_callbacks)
 
     upload_dir = Path(get_settings().import_upload_dir)
     await asyncio.to_thread(upload_dir.mkdir, parents=True, exist_ok=True)
@@ -205,9 +264,10 @@ async def test_create_import_and_worker_do_not_block_event_loop(
 
     assert result["status"] == "done"
     assert result["inserted"] == 30000
-    assert not worker_slow_callbacks, "Slow callbacks during process_csv_import:\n" + "\n".join(
-        worker_slow_callbacks
-    )
+    assert parse_threads and all(tid != loop_thread for tid in parse_threads)
+    assert len(batch_threads) == 60
+    assert all(tid != loop_thread for tid in batch_threads)
+    _assert_no_slow_callbacks("process_csv_import", worker_slow_callbacks)
 
 
 @pytest.mark.asyncio
@@ -215,8 +275,19 @@ async def test_apply_rules_does_not_block_event_loop(
     async_client: AsyncClient,
     in_memory_mailer: InMemoryMailer,
     session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """POST /api/categories/rules/apply over many transactions must not block the loop."""
+    """POST /api/categories/rules/apply must match rules off the event loop in bounded pages."""
+    from finance.modules.categories import repository as categories_repository
+
+    loop_thread = threading.get_ident()
+    match_threads: list[int] = []
+    monkeypatch.setattr(
+        categories_repository,
+        "_match_transactions_sync",
+        _record_threads(categories_repository._match_transactions_sync, match_threads),
+    )
+
     cookie, user_id = await _login_user(async_client, in_memory_mailer, "rules-loop@test.com")
     account_id = await _create_account(async_client, cookie)
 
@@ -258,4 +329,6 @@ async def test_apply_rules_does_not_block_event_loop(
         )
 
     assert resp.status_code == 200
-    assert not slow_callbacks, "Slow event loop callbacks detected:\n" + "\n".join(slow_callbacks)
+    assert len(match_threads) == 10
+    assert all(tid != loop_thread for tid in match_threads)
+    _assert_no_slow_callbacks("POST /api/categories/rules/apply", slow_callbacks)
