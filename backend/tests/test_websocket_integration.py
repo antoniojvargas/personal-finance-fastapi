@@ -350,3 +350,52 @@ class TestTransactionRollbackEvents:
             assert received_event is None, (
                 f"WebSocket received event for rolled-back transaction: {received_event}"
             )
+
+    @pytest.mark.asyncio
+    async def test_committed_transaction_is_published_to_websocket(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+        redis_url: str,
+        websocket_url: str,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """A committed transaction flushes its outbox event to WebSocket clients."""
+        from finance.modules.accounts.repository import AccountRepository
+        from finance.modules.categories.repository import CategoryRepository
+        from finance.modules.transactions.repository import TransactionRepository
+        from finance.modules.transactions.service import TransactionService
+
+        cookie = await _login_user(async_client, in_memory_mailer, "wscommit@test.com")
+        user_id = await _get_user_id(async_client, cookie)
+        account_id = await _create_account(async_client, cookie)
+
+        async with connect(
+            f"{websocket_url}/api/ws",
+            additional_headers={"Origin": FRONTEND_ORIGIN, "Cookie": f"session={cookie}"},
+        ) as ws:
+            await _wait_for_subscription(redis_url, user_id)
+
+            async with session_factory() as session:
+                service = TransactionService(
+                    TransactionRepository(session),
+                    AccountRepository(session),
+                    CategoryRepository(session),
+                    event_publisher=await get_event_publisher(),
+                )
+                created_txn = await service.create_transaction(
+                    user_id=UUID(user_id),
+                    account_id=account_id,
+                    booked_on=date(2025, 1, 15),
+                    amount_minor=-2500,
+                    description="Committed transaction",
+                )
+                created_txn_id = created_txn.id
+                await session.commit()
+
+            message = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            data = json.loads(message)
+            assert data["type"] == "ledger_update"
+            assert data["payload"]["type"] == "transaction.created"
+            assert data["payload"]["transaction_id"] == str(created_txn_id)
+            assert data["payload"]["description"] == "Committed transaction"

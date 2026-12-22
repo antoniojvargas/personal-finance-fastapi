@@ -3,7 +3,12 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from finance.core.errors import NotFound, ValidationError
-from finance.core.events import EventPublisher, NoOpEventPublisher
+from finance.core.events import (
+    EventPublisher,
+    NoOpEventPublisher,
+    TransactionEvent,
+    enqueue_outbox_event,
+)
 from finance.core.logging import get_logger
 from finance.modules.accounts.repository import AccountRepository
 from finance.modules.categories.repository import CategoryRepository
@@ -68,17 +73,21 @@ class TransactionService:
         )
         logger.info("transaction_created", transaction_id=str(txn.id), user_id=str(user_id))
 
-        # Publish event (non-blocking, failures logged as warnings)
-        await self.event_publisher.publish_transaction_created(
-            user_id=user_id,
-            transaction_id=txn.id,
-            account_id=account_id,
-            booked_on=booked_on,
-            amount_minor=amount_minor,
-            description=description,
-            category_id=category_id,
-            notes=notes,
-            currency=account.currency,
+        enqueue_outbox_event(
+            self.repository.session,
+            self.event_publisher,
+            TransactionEvent(
+                type="transaction.created",
+                user_id=user_id,
+                transaction_id=txn.id,
+                account_id=account_id,
+                booked_on=booked_on,
+                amount_minor=amount_minor,
+                description=description,
+                category_id=category_id,
+                notes=notes,
+                currency=account.currency,
+            ),
         )
 
         return txn
@@ -187,18 +196,22 @@ class TransactionService:
             raise NotFound("Transaction not found")
         logger.info("transaction_updated", transaction_id=str(txn_id), user_id=str(user_id))
 
-        # Publish event (non-blocking, failures logged as warnings)
         account = await self.account_repository.get_by_id(txn.account_id, user_id)
-        await self.event_publisher.publish_transaction_updated(
-            user_id=user_id,
-            transaction_id=txn.id,
-            account_id=txn.account_id,
-            booked_on=txn.booked_on,
-            amount_minor=txn.amount_minor,
-            description=txn.description,
-            category_id=txn.category_id,
-            notes=txn.notes,
-            currency=account.currency if account else "EUR",
+        enqueue_outbox_event(
+            self.repository.session,
+            self.event_publisher,
+            TransactionEvent(
+                type="transaction.updated",
+                user_id=user_id,
+                transaction_id=txn.id,
+                account_id=txn.account_id,
+                booked_on=txn.booked_on,
+                amount_minor=txn.amount_minor,
+                description=txn.description,
+                category_id=txn.category_id,
+                notes=txn.notes,
+                currency=account.currency if account else "EUR",
+            ),
         )
 
         return txn
@@ -223,17 +236,21 @@ class TransactionService:
             raise NotFound("Transaction not found")
         logger.info("transaction_deleted", transaction_id=str(txn_id), user_id=str(user_id))
 
-        # Publish event (non-blocking, failures logged as warnings)
-        await self.event_publisher.publish_transaction_deleted(
-            user_id=user_id,
-            transaction_id=txn_id,
-            account_id=account_id,
-            booked_on=booked_on,
-            amount_minor=amount_minor,
-            description=description,
-            category_id=category_id,
-            notes=notes,
-            currency=currency,
+        enqueue_outbox_event(
+            self.repository.session,
+            self.event_publisher,
+            TransactionEvent(
+                type="transaction.deleted",
+                user_id=user_id,
+                transaction_id=txn_id,
+                account_id=account_id,
+                booked_on=booked_on,
+                amount_minor=amount_minor,
+                description=description,
+                category_id=category_id,
+                notes=notes,
+                currency=currency,
+            ),
         )
 
     async def get_uncategorized_count(self, user_id: UUID) -> int:
