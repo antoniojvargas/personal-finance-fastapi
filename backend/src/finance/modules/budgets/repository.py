@@ -1,9 +1,10 @@
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.db.time import effective_local_date_expr
 from finance.modules.budgets.models import Budget
 from finance.modules.categories.models import Category
 from finance.modules.transactions.models import Transaction
@@ -56,17 +57,18 @@ class BudgetRepository:
 
         The month boundaries are calculated in the user's timezone.
         """
-        from sqlalchemy import case
-
-        # Calculate month boundaries
-        start_dt = date(month.year, month.month, 1)
+        # Calculate month boundaries in the user's timezone via AT TIME ZONE
+        start_of_month = date(month.year, month.month, 1)
         if month.month == 12:
-            end_dt = date(month.year + 1, 1, 1)
+            end_of_month = date(month.year + 1, 1, 1)
         else:
-            end_dt = date(month.year, month.month + 1, 1)
+            end_of_month = date(month.year, month.month + 1, 1)
 
-        start_of_month = start_dt
-        end_of_month = end_dt
+        effective_date = effective_local_date_expr(
+            Transaction.booked_on,
+            Transaction.created_at,
+            user_tz,
+        )
 
         stmt = (
             select(
@@ -92,8 +94,8 @@ class BudgetRepository:
                 Transaction,
                 (Transaction.category_id == Budget.category_id)
                 & (Transaction.user_id == Budget.user_id)
-                & (Transaction.booked_on >= start_of_month)
-                & (Transaction.booked_on < end_of_month),
+                & (effective_date >= start_of_month)
+                & (effective_date < end_of_month),
             )
             .where(Budget.user_id == user_id, Budget.month == month)
             .group_by(

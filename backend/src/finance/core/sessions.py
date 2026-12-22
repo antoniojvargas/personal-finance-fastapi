@@ -5,20 +5,25 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from datetime import UTC, datetime
 from uuid import UUID
 
 import redis.asyncio as redis
 
+from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
 
 
 class SessionManager:
     """Manages user sessions in Redis with sliding TTL."""
 
-    def __init__(self, redis_client: redis.Redis | None = None) -> None:
+    def __init__(
+        self,
+        redis_client: redis.Redis | None = None,
+        clock: Clock | None = None,
+    ) -> None:
         self.settings = get_settings()
         self._redis = redis_client
+        self.clock = clock or get_clock()
         self._ttl_seconds = self.settings.session_ttl_days * 24 * 60 * 60
 
     @property
@@ -70,7 +75,7 @@ class SessionManager:
 
         session_data = {
             "user_id": str(user_id),
-            "created_at": datetime.now(UTC).isoformat(),
+            "created_at": self.clock.now().isoformat(),
             "user_agent": user_agent,
             "ip_address": ip_address,
         }

@@ -1,15 +1,17 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.clock import Clock, get_clock
 from finance.modules.auth.models import LoginToken, Session, User
 
 
 class AuthRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, clock: Clock | None = None) -> None:
         self.session = session
+        self.clock = clock or get_clock()
 
     async def get_user_by_email(self, email: str) -> User | None:
         stmt = select(User).where(User.email == email.lower())
@@ -43,14 +45,15 @@ class AuthRepository:
 
     async def consume_login_token(self, token_hash: str) -> LoginToken | None:
         """Atomically mark token as used if not already used and not expired."""
+        now = self.clock.now()
         stmt = (
             update(LoginToken)
             .where(
                 LoginToken.token_hash == token_hash,
                 LoginToken.used_at.is_(None),
-                LoginToken.expires_at > datetime.now(UTC),
+                LoginToken.expires_at > now,
             )
-            .values(used_at=datetime.now(UTC))
+            .values(used_at=now)
             .returning(LoginToken)
         )
         result = await self.session.execute(stmt)
@@ -79,7 +82,7 @@ class AuthRepository:
         stmt = select(Session).where(
             Session.session_hash == session_hash,
             Session.revoked_at.is_(None),
-            Session.expires_at > datetime.now(UTC),
+            Session.expires_at > self.clock.now(),
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -88,7 +91,7 @@ class AuthRepository:
         stmt = (
             update(Session)
             .where(Session.session_hash == session_hash, Session.revoked_at.is_(None))
-            .values(revoked_at=datetime.now(UTC))
+            .values(revoked_at=self.clock.now())
         )
         result = await self.session.execute(stmt)
         return result.rowcount > 0
@@ -97,17 +100,17 @@ class AuthRepository:
         stmt = (
             update(Session)
             .where(Session.user_id == user_id, Session.revoked_at.is_(None))
-            .values(revoked_at=datetime.now(UTC))
+            .values(revoked_at=self.clock.now())
         )
         result = await self.session.execute(stmt)
         return result.rowcount
 
     async def delete_expired_sessions(self) -> int:
-        stmt = delete(Session).where(Session.expires_at <= datetime.now(UTC))
+        stmt = delete(Session).where(Session.expires_at <= self.clock.now())
         result = await self.session.execute(stmt)
         return result.rowcount
 
     async def delete_expired_login_tokens(self) -> int:
-        stmt = delete(LoginToken).where(LoginToken.expires_at <= datetime.now(UTC))
+        stmt = delete(LoginToken).where(LoginToken.expires_at <= self.clock.now())
         result = await self.session.execute(stmt)
         return result.rowcount

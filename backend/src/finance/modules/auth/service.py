@@ -1,6 +1,7 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from uuid import UUID
 
+from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
@@ -20,12 +21,14 @@ class AuthService:
         mailer: Mailer | None = None,
         session_manager: SessionManager | None = None,
         category_service: CategoryService | None = None,
+        clock: Clock | None = None,
     ) -> None:
         self.repository = repository
         self.settings = get_settings()
         self.mailer = mailer or create_mailer()
         self.session_manager = session_manager or get_session_manager()
         self.category_service = category_service
+        self.clock = clock or get_clock()
 
     async def request_magic_link(self, email: str) -> None:
         """Request a magic link. Always returns success to avoid user enumeration."""
@@ -44,7 +47,7 @@ class AuthService:
 
         token = generate_token(32)
         token_hash = hash_token(token)
-        expires_at = datetime.now(UTC) + timedelta(minutes=self.settings.magic_link_ttl_minutes)
+        expires_at = self.clock.now() + timedelta(minutes=self.settings.magic_link_ttl_minutes)
 
         await self.repository.create_login_token(user.id, token_hash, expires_at)
 

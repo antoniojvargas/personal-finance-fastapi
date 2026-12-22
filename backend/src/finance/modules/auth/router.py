@@ -4,6 +4,7 @@ from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.clock import Clock, get_clock
 from finance.core.cookies import clear_session_cookie, set_session_cookie
 from finance.core.errors import Unauthorized
 from finance.core.logging import get_logger
@@ -45,11 +46,18 @@ def get_auth_service(
     session: AsyncSession = Depends(get_session),
     mailer: Mailer = Depends(create_mailer),
     session_manager: SessionManager = Depends(get_session_manager),
+    clock: Clock = Depends(get_clock),
 ) -> AuthService:
     from finance.modules.auth.repository import AuthRepository
 
     category_service = CategoryService(CategoryRepository(session))
-    return AuthService(AuthRepository(session), mailer, session_manager, category_service)
+    return AuthService(
+        AuthRepository(session, clock=clock),
+        mailer,
+        session_manager,
+        category_service,
+        clock=clock,
+    )
 
 
 async def get_current_user(

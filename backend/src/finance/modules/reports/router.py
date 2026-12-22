@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.clock import Clock, get_clock
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.db.engine import get_session
@@ -26,10 +27,13 @@ router = APIRouter(
 )
 
 
-def get_reports_service(session: AsyncSession = Depends(get_session)) -> ReportsService:
+def get_reports_service(
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+) -> ReportsService:
     from finance.modules.reports.repository import ReportsRepository
 
-    return ReportsService(ReportsRepository(session))
+    return ReportsService(ReportsRepository(session, clock=clock))
 
 
 @router.get("/spending", response_model=SpendingReportResponse)
@@ -56,7 +60,7 @@ async def get_spending_report(
     to_date_obj = date.fromisoformat(to)
 
     items_data = await service.get_spending_report(
-        user.id, from_date_obj, to_date_obj, group_by, currency
+        user.id, from_date_obj, to_date_obj, group_by, currency, user_tz=user.timezone
     )
 
     items = [
@@ -94,7 +98,9 @@ async def get_cashflow_report(
     Different currencies are never summed together.
     """
     ref_date = date.fromisoformat(reference_date) if reference_date else None
-    months_data = await service.get_cashflow_report(user.id, months, currency, ref_date)
+    months_data = await service.get_cashflow_report(
+        user.id, months, currency, ref_date, user_tz=user.timezone
+    )
 
     months_list = [
         CashflowMonth(

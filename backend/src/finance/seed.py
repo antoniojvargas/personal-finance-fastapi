@@ -460,7 +460,9 @@ async def _seed_transactions(session: AsyncSession, user: User) -> None:
     freelance_cat = categories["Freelance"]
 
     # Generate 6 months of transactions (ending last month)
-    today = date.today()
+    from finance.core.clock import get_clock
+
+    today = get_clock().today("Europe/Madrid")
     first_day_this_month = date(today.year, today.month, 1)
     start_date = first_day_this_month - timedelta(days=180)  # ~6 months
 
@@ -720,7 +722,9 @@ async def _seed_budgets(session: AsyncSession, user: User) -> None:
     }
 
     # Create budgets for the current month and previous 5 months
-    today = date.today()
+    from finance.core.clock import get_clock
+
+    today = get_clock().today("Europe/Madrid")
     first_day_this_month = date(today.year, today.month, 1)
 
     for i in range(6):
