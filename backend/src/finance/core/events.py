@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -155,15 +156,18 @@ class NoOpEventPublisher(EventPublisher):
 
 
 OUTBOX_INFO_KEY = "outbox"
+AFTER_COMMIT_KEY = "after_commit_callbacks"
 _OutboxEntry = tuple[EventPublisher, TransactionEvent]
+_AfterCommitCallback = Callable[[], Coroutine[Any, Any, None]]
 _pending_publish_tasks: set[asyncio.Task[None]] = set()
 _outbox_listeners_registered = False
 
 
 def _flush_outbox(sync_session: Session) -> None:
-    """Publish queued outbox events after the DB transaction commits."""
+    """Publish queued outbox events and run callbacks after the DB transaction commits."""
     entries: list[_OutboxEntry] = sync_session.info.pop(OUTBOX_INFO_KEY, [])
-    if not entries:
+    callbacks: list[_AfterCommitCallback] = sync_session.info.pop(AFTER_COMMIT_KEY, [])
+    if not entries and not callbacks:
         return
 
     try:
@@ -176,10 +180,16 @@ def _flush_outbox(sync_session: Session) -> None:
         _pending_publish_tasks.add(task)
         task.add_done_callback(_pending_publish_tasks.discard)
 
+    for callback in callbacks:
+        task = loop.create_task(callback())
+        _pending_publish_tasks.add(task)
+        task.add_done_callback(_pending_publish_tasks.discard)
+
 
 def _discard_outbox(sync_session: Session) -> None:
-    """Discard queued outbox events when the DB transaction rolls back."""
+    """Discard queued outbox events and callbacks when the DB transaction rolls back."""
     sync_session.info.pop(OUTBOX_INFO_KEY, None)
+    sync_session.info.pop(AFTER_COMMIT_KEY, None)
 
 
 def ensure_outbox_listeners() -> None:
@@ -201,3 +211,13 @@ def enqueue_outbox_event(
     ensure_outbox_listeners()
     outbox: list[_OutboxEntry] = session.info.setdefault(OUTBOX_INFO_KEY, [])
     outbox.append((publisher, domain_event))
+
+
+def enqueue_after_commit(
+    session: AsyncSession,
+    callback: _AfterCommitCallback,
+) -> None:
+    """Schedule an async callback to run only after the DB transaction commits."""
+    ensure_outbox_listeners()
+    callbacks: list[_AfterCommitCallback] = session.info.setdefault(AFTER_COMMIT_KEY, [])
+    callbacks.append(callback)
