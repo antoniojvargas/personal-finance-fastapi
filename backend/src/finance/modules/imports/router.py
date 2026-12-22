@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.config import get_settings
 from finance.core.errors import ValidationError
+from finance.core.events import enqueue_after_commit
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.db.engine import get_session
@@ -244,25 +245,39 @@ async def create_import(
     async with aiofiles.open(file_path, "wb") as f:
         await f.write(content)
 
-    # Create ImportJob and commit before enqueueing so the worker can read it immediately
+    # Create ImportJob and enqueue on arq only after the request transaction commits
     job = await service.create_import_job(user.id, account_id, str(file_path), mapping_dict)
-    await service.repository.session.commit()
+    job_id = str(job.id)
+    user_id = str(user.id)
+    file_path_str = str(file_path)
 
-    # Enqueue job in arq on the configured worker queue
-    redis = await create_pool(get_redis_settings())
-    await redis.enqueue_job("process_csv_import", job_id=str(job.id), _queue_name="finance")
-    await redis.close()
+    async def _enqueue_import_job() -> None:
+        redis = await create_pool(get_redis_settings())
+        try:
+            await redis.enqueue_job("process_csv_import", job_id=job_id, _queue_name="finance")
+        finally:
+            await redis.close()
+        logger.info(
+            "import_job_enqueued",
+            job_id=job_id,
+            user_id=user_id,
+            file_path=file_path_str,
+            encoding=encoding,
+            delimiter=delimiter,
+        )
+
+    enqueue_after_commit(service.repository.session, _enqueue_import_job)
 
     logger.info(
-        "import_job_created_and_enqueued",
-        job_id=str(job.id),
-        user_id=str(user.id),
-        file_path=str(file_path),
+        "import_job_created_pending_enqueue",
+        job_id=job_id,
+        user_id=user_id,
+        file_path=file_path_str,
         encoding=encoding,
         delimiter=delimiter,
     )
 
-    return ImportCreateResponse(import_id=str(job.id), status=job.status)
+    return ImportCreateResponse(import_id=job_id, status=job.status)
 
 
 @router.get("", response_model=list[ImportStatusResponse])

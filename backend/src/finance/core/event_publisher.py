@@ -54,6 +54,10 @@ class RedisEventPublisher(EventPublisher):
                 event_type=event.type,
             )
 
+    async def publish_event(self, event: TransactionEvent) -> None:
+        """Publish a TransactionEvent directly to the user's ledger channel."""
+        await self._publish(f"ledger:{event.user_id}", event)
+
     async def publish_transaction_created(
         self,
         user_id: UUID,
