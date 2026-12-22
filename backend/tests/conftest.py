@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 # Set test environment BEFORE any other imports
+os.environ.setdefault("PYTHONASYNCIODEBUG", "1")
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-at-least-32-chars-long")
 os.environ.setdefault("SMTP_HOST", "localhost")
@@ -105,12 +106,32 @@ def _get_docker_compose_urls() -> tuple[str | None, str | None]:
     return None, None
 
 
+SLOW_CALLBACK_DURATION_SECONDS = 0.05
+
+
 @pytest.fixture(scope="session")
 def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     """Create event loop for session."""
     loop = asyncio.new_event_loop()
+    loop.set_debug(True)
+    loop.slow_callback_duration = SLOW_CALLBACK_DURATION_SECONDS
     yield loop
     loop.close()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def asyncio_debug_mode() -> AsyncGenerator[None, None]:
+    """Enable asyncio debug mode and slow-callback threshold for every async test."""
+    loop = asyncio.get_running_loop()
+    previous_debug = loop.get_debug()
+    previous_duration = loop.slow_callback_duration
+    loop.set_debug(True)
+    loop.slow_callback_duration = SLOW_CALLBACK_DURATION_SECONDS
+    try:
+        yield
+    finally:
+        loop.set_debug(previous_debug)
+        loop.slow_callback_duration = previous_duration
 
 
 @pytest.fixture(scope="session")

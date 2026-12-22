@@ -142,8 +142,8 @@ def _suggest_mapping(headers: list[str]) -> dict[str, str]:
     return mapping
 
 
-async def _parse_csv_preview(content: bytes) -> tuple[list[str], list[list[str]], str, str]:
-    """Parse CSV and return headers, first 20 rows, encoding, delimiter."""
+def _parse_csv_preview_sync(content: bytes) -> tuple[list[str], list[list[str]], str, str]:
+    """Synchronously detect format and parse CSV headers + first 20 rows."""
     encoding, delimiter = detect_encoding_and_delimiter(content)
 
     try:
@@ -165,6 +165,11 @@ async def _parse_csv_preview(content: bytes) -> tuple[list[str], list[list[str]]
     data_rows = rows[1:21]  # First 20 data rows
 
     return headers, data_rows, encoding, delimiter
+
+
+async def _parse_csv_preview(content: bytes) -> tuple[list[str], list[list[str]], str, str]:
+    """Parse CSV off the event loop and return headers, first 20 rows, encoding, delimiter."""
+    return await asyncio.to_thread(_parse_csv_preview_sync, content)
 
 
 @router.post("/preview", response_model=ImportPreviewResponse, status_code=status.HTTP_200_OK)
@@ -220,8 +225,8 @@ async def create_import(
     if not content:
         raise ValidationError("Empty file")
 
-    # Detect encoding and delimiter
-    encoding, delimiter = detect_encoding_and_delimiter(content)
+    # Detect encoding and delimiter off the event loop
+    encoding, delimiter = await asyncio.to_thread(detect_encoding_and_delimiter, content)
 
     # Parse mapping JSON
     try:
