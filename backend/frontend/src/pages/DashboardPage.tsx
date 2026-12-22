@@ -1,87 +1,84 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import { queryKeys } from '../api/keys';
+import type { components } from '../api/types';
+import { formatMoney } from '../lib/money';
 
-interface AccountSummary {
-  id: string;
-  name: string;
-  type: string;
-  balance: number;
-  currency: string;
-}
+type AccountListResponse = components['schemas']['AccountListResponse'];
+type TransactionListResponse = components['schemas']['TransactionListResponse'];
+type CashflowReportResponse = components['schemas']['CashflowReportResponse'];
+type CashflowMonth = components['schemas']['CashflowMonth'];
 
-interface RecentTransaction {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-  type: 'income' | 'expense' | 'transfer';
-  category?: { name: string; color: string };
-  account: { name: string };
+function formatDate(dateStr: string): string {
+  const date = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return dateStr;
+  return new Intl.DateTimeFormat('es-ES', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
 }
 
 /**
  * Dashboard Page - Main landing page after login.
- * Shows summary stats, accounts overview, and recent transactions.
+ * Shows per-currency summary stats, accounts overview, and recent transactions
+ * aligned with the OpenAPI contract (minor units, never mixing currencies).
  */
 export default function DashboardPage() {
-  const { data: stats, isLoading: statsLoading } = useQuery({
-    queryKey: queryKeys.reports.incomeExpense({
-      date_from: new Date().toISOString().slice(0, 7) + '-01',
-      date_to: new Date().toISOString().slice(0, 10),
-    }),
-    queryFn: async () => {
-      const response = await fetch(
-        '/api/reports/income-expense?date_from=' +
-          new Date().toISOString().slice(0, 7) +
-          '-01&date_to=' +
-          new Date().toISOString().slice(0, 10),
-        {
-          credentials: 'include',
-        }
-      );
-      if (!response.ok) throw new Error('Failed to fetch stats');
-      return response.json();
-    },
+  const currentMonth = new Date().toISOString().slice(0, 7);
+
+  const { data: cashflowData, isLoading: statsLoading } = useQuery({
+    queryKey: queryKeys.reports.cashFlow({ months: 1 }),
+    queryFn: () => api.get<CashflowReportResponse>('/api/reports/cashflow', { months: 1 }),
     staleTime: 30_000,
   });
 
-  const { data: accounts, isLoading: accountsLoading } = useQuery({
-    queryKey: queryKeys.accounts.all(),
-    queryFn: async () => {
-      const response = await api.get('/api/accounts');
-      return response as AccountSummary[];
-    },
+  const { data: accountsData, isLoading: accountsLoading } = useQuery({
+    queryKey: queryKeys.accounts.all({ include_archived: false }),
+    queryFn: () => api.get<AccountListResponse>('/api/accounts', { include_archived: false }),
     staleTime: 30_000,
   });
 
-  const { data: recentTransactions, isLoading: txLoading } = useQuery({
+  const { data: transactionsData, isLoading: txLoading } = useQuery({
     queryKey: queryKeys.transactions.all({ limit: 5 }),
-    queryFn: async () => {
-      const response = await api.get('/api/transactions', { limit: 5 });
-      return response as RecentTransaction[];
-    },
+    queryFn: () => api.get<TransactionListResponse>('/api/transactions', { limit: 5 }),
     staleTime: 30_000,
   });
+
+  const accounts = useMemo(() => accountsData?.accounts ?? [], [accountsData?.accounts]);
+  const recentTransactions = useMemo(
+    () => transactionsData?.transactions ?? [],
+    [transactionsData?.transactions]
+  );
+
+  const accountsById = useMemo(() => {
+    const map = new Map<string, (typeof accounts)[number]>();
+    for (const account of accounts) {
+      map.set(account.id, account);
+    }
+    return map;
+  }, [accounts]);
+
+  // Keep balances strictly separated by currency (never sum across currencies)
+  const balancesByCurrency = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const account of accounts) {
+      totals.set(
+        account.currency,
+        (totals.get(account.currency) ?? 0) + account.current_balance_minor
+      );
+    }
+    return Array.from(totals.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [accounts]);
+
+  const currentMonthCashflow = useMemo<CashflowMonth[]>(() => {
+    return (cashflowData?.months ?? []).filter(row => row.month === currentMonth);
+  }, [cashflowData?.months, currentMonth]);
 
   const isLoading = statsLoading || accountsLoading || txLoading;
-
-  function formatCurrency(amount: number, currency = 'EUR'): string {
-    return new Intl.NumberFormat('es-ES', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-    }).format(amount);
-  }
-
-  function formatDate(dateStr: string): string {
-    return new Date(dateStr).toLocaleDateString('es-ES', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    });
-  }
 
   if (isLoading) {
     return (
@@ -109,17 +106,10 @@ export default function DashboardPage() {
     );
   }
 
-  const totalBalance = accounts?.reduce((sum, acc) => sum + acc.balance, 0) ?? 0;
-  const monthlyIncome =
-    stats?.data?.find((d: { type?: string; total?: number }) => d.type === 'income')?.total ?? 0;
-  const monthlyExpense =
-    stats?.data?.find((d: { type?: string; total?: number }) => d.type === 'expense')?.total ?? 0;
-  const netFlow = monthlyIncome - monthlyExpense;
-
   return (
     <div className="space-y-6">
       {/* Welcome header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-ink dark:text-ink-dark">Panel de control</h1>
           <p className="text-ink-muted dark:text-ink-muted-dark">
@@ -128,31 +118,51 @@ export default function DashboardPage() {
         </div>
         <Link
           to="/transactions"
-          className="inline-flex items-center gap-2 bg-sky text-white px-4 py-2 rounded-lg font-medium hover:bg-sky-dark focus:outline-none focus:ring-2 focus:ring-sky focus:ring-offset-2 dark:focus:ring-offset-paper-dark transition-colors"
+          className="inline-flex items-center justify-center gap-2 bg-sky text-white px-4 py-2 rounded-lg font-medium hover:bg-sky-dark focus:outline-none focus:ring-2 focus:ring-sky focus:ring-offset-2 dark:focus:ring-offset-paper-dark transition-colors"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg
+            className="w-4 h-4"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
           Nueva transacción
         </Link>
       </div>
 
-      {/* Stats cards */}
+      {/* Stats cards (separated by currency) */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
               <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Balance total</p>
-              <p className="text-2xl font-semibold text-ink dark:text-ink-dark mt-1">
-                {formatCurrency(totalBalance)}
-              </p>
+              {balancesByCurrency.length > 0 ? (
+                <div className="mt-1 space-y-0.5">
+                  {balancesByCurrency.map(([currency, amountMinor]) => (
+                    <p
+                      key={currency}
+                      className="text-2xl font-semibold font-mono tabular-nums text-ink dark:text-ink-dark"
+                    >
+                      {formatMoney(amountMinor, currency)}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-2xl font-semibold font-mono tabular-nums text-ink dark:text-ink-dark mt-1">
+                  {formatMoney(0, 'EUR')}
+                </p>
+              )}
             </div>
-            <div className="w-12 h-12 rounded-xl bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
               <svg
                 className="w-6 h-6 text-sky dark:text-sky-dark-mode"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                aria-hidden="true"
               >
                 <path
                   strokeLinecap="round"
@@ -166,19 +176,33 @@ export default function DashboardPage() {
         </article>
 
         <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
               <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Ingresos este mes</p>
-              <p className="text-2xl font-semibold text-mint dark:text-mint-dark-mode mt-1">
-                {formatCurrency(monthlyIncome)}
-              </p>
+              {currentMonthCashflow.length > 0 ? (
+                <div className="mt-1 space-y-0.5">
+                  {currentMonthCashflow.map(row => (
+                    <p
+                      key={row.currency}
+                      className="text-2xl font-semibold font-mono tabular-nums text-mint dark:text-mint-dark-mode"
+                    >
+                      {formatMoney(row.income_minor, row.currency)}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-2xl font-semibold font-mono tabular-nums text-mint dark:text-mint-dark-mode mt-1">
+                  {formatMoney(0, 'EUR')}
+                </p>
+              )}
             </div>
-            <div className="w-12 h-12 rounded-xl bg-mint-light dark:bg-mint-dark/20 flex items-center justify-center">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-mint-light dark:bg-mint-dark/20 flex items-center justify-center">
               <svg
                 className="w-6 h-6 text-mint dark:text-mint-dark-mode"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                aria-hidden="true"
               >
                 <path
                   strokeLinecap="round"
@@ -192,19 +216,33 @@ export default function DashboardPage() {
         </article>
 
         <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
               <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Gastos este mes</p>
-              <p className="text-2xl font-semibold text-coral dark:text-coral-dark-mode mt-1">
-                {formatCurrency(monthlyExpense)}
-              </p>
+              {currentMonthCashflow.length > 0 ? (
+                <div className="mt-1 space-y-0.5">
+                  {currentMonthCashflow.map(row => (
+                    <p
+                      key={row.currency}
+                      className="text-2xl font-semibold font-mono tabular-nums text-coral dark:text-coral-dark-mode"
+                    >
+                      {formatMoney(row.expense_minor, row.currency)}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-2xl font-semibold font-mono tabular-nums text-coral dark:text-coral-dark-mode mt-1">
+                  {formatMoney(0, 'EUR')}
+                </p>
+              )}
             </div>
-            <div className="w-12 h-12 rounded-xl bg-coral-light dark:bg-coral-dark/20 flex items-center justify-center">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-coral-light dark:bg-coral-dark/20 flex items-center justify-center">
               <svg
                 className="w-6 h-6 text-coral dark:text-coral-dark-mode"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                aria-hidden="true"
               >
                 <path
                   strokeLinecap="round"
@@ -218,28 +256,38 @@ export default function DashboardPage() {
         </article>
 
         <article className="bg-paper-muted/50 rounded-xl p-5 border border-border dark:border-border-dark">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
               <p className="text-sm text-ink-muted dark:text-ink-muted-dark">Flujo neto</p>
-              <p
-                className={`text-2xl font-semibold mt-1 ${netFlow >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}`}
-              >
-                {netFlow >= 0 ? '+' : ''}
-                {formatCurrency(netFlow)}
-              </p>
+              {currentMonthCashflow.length > 0 ? (
+                <div className="mt-1 space-y-0.5">
+                  {currentMonthCashflow.map(row => (
+                    <p
+                      key={row.currency}
+                      className={`text-2xl font-semibold font-mono tabular-nums ${
+                        row.net_minor >= 0
+                          ? 'text-mint dark:text-mint-dark-mode'
+                          : 'text-coral dark:text-coral-dark-mode'
+                      }`}
+                    >
+                      {row.net_minor > 0 ? '+' : ''}
+                      {formatMoney(row.net_minor, row.currency)}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-2xl font-semibold font-mono tabular-nums text-mint dark:text-mint-dark-mode mt-1">
+                  {formatMoney(0, 'EUR')}
+                </p>
+              )}
             </div>
-            <div
-              className={`w-12 h-12 rounded-xl flex items-center justify-center ${
-                netFlow >= 0
-                  ? 'bg-mint-light dark:bg-mint-dark/20'
-                  : 'bg-coral-light dark:bg-coral-dark/20'
-              }`}
-            >
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
               <svg
-                className={`w-6 h-6 ${netFlow >= 0 ? 'text-mint dark:text-mint-dark-mode' : 'text-coral dark:text-coral-dark-mode'}`}
+                className="w-6 h-6 text-sky dark:text-sky-dark-mode"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
+                aria-hidden="true"
               >
                 <path
                   strokeLinecap="round"
@@ -264,19 +312,20 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="divide-y divide-border dark:divide-border-dark">
-            {accounts?.slice(0, 5).map(account => (
+            {accounts.slice(0, 5).map(account => (
               <Link
                 key={account.id}
-                to={`/accounts/${account.id}`}
-                className="flex items-center justify-between p-4 hover:bg-paper-muted/30 dark:hover:bg-paper-dark/30 transition-colors"
+                to="/accounts"
+                className="flex items-center justify-between gap-3 p-4 hover:bg-paper-muted/30 dark:hover:bg-paper-dark/30 transition-colors"
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 shrink-0 rounded-lg bg-sky-light dark:bg-sky-dark/20 flex items-center justify-center">
                     <svg
                       className="w-5 h-5 text-sky dark:text-sky-dark-mode"
                       fill="none"
                       stroke="currentColor"
                       viewBox="0 0 24 24"
+                      aria-hidden="true"
                     >
                       <path
                         strokeLinecap="round"
@@ -286,19 +335,21 @@ export default function DashboardPage() {
                       />
                     </svg>
                   </div>
-                  <div>
-                    <p className="font-medium text-ink dark:text-ink-dark">{account.name}</p>
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink dark:text-ink-dark truncate">
+                      {account.name}
+                    </p>
                     <p className="text-xs text-ink-muted dark:text-ink-muted-dark capitalize">
                       {account.type}
                     </p>
                   </div>
                 </div>
-                <span className="font-mono text-sm text-ink dark:text-ink-dark">
-                  {formatCurrency(account.balance, account.currency)}
+                <span className="shrink-0 font-mono text-sm tabular-nums text-ink dark:text-ink-dark">
+                  {formatMoney(account.current_balance_minor, account.currency)}
                 </span>
               </Link>
             ))}
-            {(!accounts || accounts.length === 0) && (
+            {accounts.length === 0 && (
               <div className="p-5 text-center text-ink-muted dark:text-ink-muted-dark">
                 <p>No hay cuentas configuradas</p>
                 <Link to="/accounts" className="text-sky hover:underline mt-2 inline-block">
@@ -320,64 +371,73 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="divide-y divide-border dark:divide-border-dark">
-            {recentTransactions?.map(tx => (
-              <Link
-                key={tx.id}
-                to={`/transactions/${tx.id}`}
-                className="flex items-center gap-4 p-4 hover:bg-paper-muted/30 dark:hover:bg-paper-dark/30 transition-colors"
-              >
-                <div
-                  className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                    tx.type === 'income'
-                      ? 'bg-mint-light dark:bg-mint-dark/20'
-                      : tx.type === 'expense'
-                        ? 'bg-coral-light dark:bg-coral-dark/20'
-                        : 'bg-amber-light dark:bg-amber-dark/20'
-                  }`}
+            {recentTransactions.map(tx => {
+              const account = accountsById.get(tx.account_id);
+              const currency = account?.currency ?? 'EUR';
+              const isTransfer = tx.transfer_id !== null;
+              const isIncome = tx.amount_minor > 0;
+              const isExpense = tx.amount_minor < 0;
+
+              return (
+                <Link
+                  key={tx.id}
+                  to="/transactions"
+                  className="flex items-center gap-4 p-4 hover:bg-paper-muted/30 dark:hover:bg-paper-dark/30 transition-colors"
                 >
-                  <span
-                    className={`text-lg ${
-                      tx.type === 'income'
-                        ? 'text-mint'
-                        : tx.type === 'expense'
-                          ? 'text-coral'
-                          : 'text-amber'
+                  <div
+                    className={`w-10 h-10 shrink-0 rounded-lg flex items-center justify-center ${
+                      isTransfer
+                        ? 'bg-amber-light dark:bg-amber-dark/20'
+                        : isIncome
+                          ? 'bg-mint-light dark:bg-mint-dark/20'
+                          : 'bg-coral-light dark:bg-coral-dark/20'
                     }`}
                   >
-                    {tx.type === 'income' ? '▲' : tx.type === 'expense' ? '▼' : '↔'}
+                    <span
+                      className={`text-lg ${
+                        isTransfer
+                          ? 'text-amber dark:text-amber-dark-mode'
+                          : isIncome
+                            ? 'text-mint dark:text-mint-dark-mode'
+                            : 'text-coral dark:text-coral-dark-mode'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {isTransfer ? '↔' : isIncome ? '▲' : '▼'}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-medium text-ink dark:text-ink-dark truncate">
+                      {tx.description}
+                    </p>
+                    <p className="text-xs text-ink-muted dark:text-ink-muted-dark flex items-center gap-2 truncate">
+                      <span>{formatDate(tx.booked_on)}</span>
+                      {account && (
+                        <>
+                          <span>·</span>
+                          <span className="truncate">{account.name}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 font-mono text-sm tabular-nums ${
+                      isTransfer
+                        ? 'text-ink dark:text-ink-dark'
+                        : isIncome
+                          ? 'text-mint dark:text-mint-dark-mode'
+                          : isExpense
+                            ? 'text-coral dark:text-coral-dark-mode'
+                            : 'text-ink dark:text-ink-dark'
+                    }`}
+                  >
+                    {isIncome && !isTransfer ? '+' : ''}
+                    {formatMoney(tx.amount_minor, currency)}
                   </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-ink dark:text-ink-dark truncate">
-                    {tx.description}
-                  </p>
-                  <p className="text-xs text-ink-muted dark:text-ink-muted-dark flex items-center gap-2">
-                    <span>{formatDate(tx.date)}</span>
-                    <span>·</span>
-                    <span>{tx.account.name}</span>
-                    {tx.category && (
-                      <>
-                        <span>·</span>
-                        <span className="inline-flex items-center gap-1">
-                          <span
-                            className="w-2 h-2 rounded-full"
-                            style={{ backgroundColor: tx.category.color }}
-                          />
-                          <span>{tx.category.name}</span>
-                        </span>
-                      </>
-                    )}
-                  </p>
-                </div>
-                <span
-                  className={`font-mono text-sm ${tx.type === 'income' ? 'text-mint dark:text-mint-dark-mode' : tx.type === 'expense' ? 'text-coral dark:text-coral-dark-mode' : 'text-ink dark:text-ink-dark'}`}
-                >
-                  {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}
-                  {formatCurrency(Math.abs(tx.amount))}
-                </span>
-              </Link>
-            ))}
-            {(!recentTransactions || recentTransactions.length === 0) && (
+                </Link>
+              );
+            })}
+            {recentTransactions.length === 0 && (
               <div className="p-5 text-center text-ink-muted dark:text-ink-muted-dark">
                 <p>No hay transacciones recientes</p>
                 <Link to="/transactions" className="text-sky hover:underline mt-2 inline-block">
