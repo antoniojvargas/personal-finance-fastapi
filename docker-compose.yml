@@ -55,6 +55,12 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: finance-backend
+    command:
+      [
+        "sh",
+        "-c",
+        "uv run alembic upgrade head && exec uv run uvicorn finance.main:app --host 0.0.0.0 --port 3000 --reload",
+      ]
     environment:
       APP_ENV: ${APP_ENV:?APP_ENV is required}
       LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
