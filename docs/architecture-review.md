@@ -11,8 +11,8 @@
 
 | Categoría | Total | Confirmado | Parcial | Descartado |
 | --- | --- | --- | --- | --- |
-| Riesgos (R1–R14) | 14 | 10 | 3 | 1 |
-| Hallazgos del Apéndice (H1–H10) | 10 | 7 | 2 | 1 |
+| Riesgos (R1–R14) | 14 | 9 | 4 | 1 |
+| Hallazgos del Apéndice (H1–H10) | 10 | 6 | 2 | 2 |
 | Hallazgos nuevos (H11–H30) | 20 | — | — | — |
 
 ### Defectos críticos detectados (prioridad inmediata antes de refactorizar)
