@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.clock import Clock, get_clock
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.db.engine import get_session
@@ -24,10 +25,13 @@ router = APIRouter(
 )
 
 
-def get_account_service(session: AsyncSession = Depends(get_session)) -> AccountService:
+def get_account_service(
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(get_clock),
+) -> AccountService:
     from finance.modules.accounts.repository import AccountRepository
 
-    return AccountService(AccountRepository(session))
+    return AccountService(AccountRepository(session, clock=clock))
 
 
 @router.post("", response_model=AccountOut, status_code=status.HTTP_201_CREATED)

@@ -1,9 +1,11 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import DateTime, MetaData
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+
+from finance.core.clock import get_clock
 
 # Naming convention for constraints (required for stable Alembic migrations)
 NAMING_CONVENTION = {
@@ -23,7 +25,7 @@ def generate_uuid7() -> uuid.UUID:
     This provides better index locality than random UUIDs.
     """
     # Get current time in milliseconds since Unix epoch
-    timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
+    timestamp_ms = int(get_clock().now().timestamp() * 1000)
 
     # UUID v7 structure:
     # bytes 0-5: 48-bit timestamp (big-endian)
@@ -71,13 +73,13 @@ class TimestampMixin:
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(UTC),
+        default=lambda: get_clock().now(),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(UTC),
-        onupdate=lambda: datetime.now(UTC),
+        default=lambda: get_clock().now(),
+        onupdate=lambda: get_clock().now(),
         nullable=False,
     )
 

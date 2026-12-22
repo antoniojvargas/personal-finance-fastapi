@@ -1,16 +1,18 @@
 import base64
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.clock import Clock, get_clock
 from finance.modules.accounts.models import Account
 
 
 class AccountRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, clock: Clock | None = None) -> None:
         self.session = session
+        self.clock = clock or get_clock()
 
     async def create(
         self, user_id: UUID, name: str, type: str, currency: str, opening_balance_minor: int = 0
@@ -176,7 +178,7 @@ class AccountRepository:
             .where(
                 Account.id == account_id, Account.user_id == user_id, Account.archived_at.is_(None)
             )
-            .values(archived_at=datetime.now(UTC))
+            .values(archived_at=self.clock.now())
         )
         result = await self.session.execute(stmt)
         return result.rowcount > 0
