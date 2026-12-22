@@ -4,6 +4,7 @@ import asyncio
 import csv
 import hashlib
 import json
+import re
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
@@ -177,17 +178,16 @@ def parse_date(date_str: str) -> date:
     raise ValueError(f"Invalid date format: {date_str}")
 
 
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
 def normalize_description(description: str) -> str:
     """Normalize description for hash calculation.
 
     Lowercases, strips whitespace, collapses multiple spaces.
     """
-    import re
-
-    # Lowercase and strip
     normalized = description.lower().strip()
-    # Collapse multiple whitespace characters
-    return re.sub(r"\s+", " ", normalized)
+    return _WHITESPACE_RE.sub(" ", normalized)
 
 
 def compute_import_hash(
@@ -276,33 +276,6 @@ async def _get_user_rule_engine(session: AsyncSession, user_id: UUID) -> RuleEng
     return RuleEngine(rule_objects)
 
 
-def _resolve_category_id(
-    row: dict[str, str],
-    category_col: str | None,
-    categories: dict[str, Category],
-    amount_minor: int,
-) -> UUID | None:
-    """Resolve category ID from row and category mapping."""
-    if not category_col or category_col not in row:
-        return None
-
-    cat_name = row[category_col].strip().lower()
-    if not cat_name:
-        return None
-
-    category = categories.get(cat_name)
-    if not category:
-        return None
-
-    # Match category kind with amount sign
-    if category.kind == "expense" and amount_minor < 0:
-        return category.id
-    if category.kind == "income" and amount_minor > 0:
-        return category.id
-
-    return None
-
-
 async def _init_job(session: AsyncSession, job_id: UUID) -> ImportJob | ImportResult:
     """Initialize job and validate it can be processed."""
     job = await _get_import_job(session, job_id)
@@ -360,41 +333,70 @@ async def _validate_file_and_account(
 
 type _CsvRows = list[dict[str, str]]
 type _ReadCsvResult = tuple[_CsvRows, str, str] | ImportResult
-type _OrdinalKey = tuple[str, int, str]  # (booked_on, amount_minor, norm_desc)
+type _OrdinalKey = tuple[date, int, str]  # (booked_on, amount_minor, norm_desc)
+type _CategoryInfo = tuple[UUID, str, str]  # (id, name, kind)
+
+
+def _parse_csv_bytes_sync(content: bytes) -> tuple[_CsvRows, str, str]:
+    """Synchronously detect format, decode bytes, and parse CSV rows."""
+    encoding, delimiter = detect_encoding_and_delimiter(content)
+    text_content = content.decode(encoding, errors="replace")
+    reader = csv.DictReader(text_content.splitlines(), delimiter=delimiter)
+    return list(reader), encoding, delimiter
 
 
 async def _read_and_parse_csv(file_path: Path) -> _ReadCsvResult:
-    """Read file and parse CSV content."""
+    """Read file and parse CSV content off the event loop."""
     content = await _read_file_async(file_path)
-    encoding, delimiter = detect_encoding_and_delimiter(content)
 
     try:
-        text_content = content.decode(encoding, errors="replace")
+        rows, encoding, delimiter = await asyncio.to_thread(_parse_csv_bytes_sync, content)
     except Exception as e:
         return {"status": "failed", "error": f"Encoding error: {e}"}
-
-    reader = csv.DictReader(text_content.splitlines(), delimiter=delimiter)
-    rows = list(reader)
 
     return rows, encoding, delimiter
 
 
-async def _process_batch(  # noqa: PLR0912, PLR0915
-    session: AsyncSession,
-    job: ImportJob,
+def _resolve_category_info_id(
+    row: dict[str, str],
+    category_col: str | None,
+    categories_by_name: dict[str, _CategoryInfo],
+    amount_minor: int,
+) -> UUID | None:
+    """Resolve category ID from plain category tuples and amount sign."""
+    if not category_col or category_col not in row:
+        return None
+
+    cat_name = row[category_col].strip().lower()
+    if not cat_name:
+        return None
+
+    info = categories_by_name.get(cat_name)
+    if not info:
+        return None
+
+    cat_id, _cat_name, cat_kind = info
+    if cat_kind == "expense" and amount_minor < 0:
+        return cat_id
+    if cat_kind == "income" and amount_minor > 0:
+        return cat_id
+
+    return None
+
+
+def _prepare_batch_sync(  # noqa: PLR0912, PLR0915
+    user_id: UUID,
+    account_id: UUID,
     batch: list[dict[str, str]],
     start_idx: int,
     currency: str,
     mapping: dict[str, str],
-    categories_by_name: dict[str, Category],
-    categories_by_id: dict[str, Category],
+    categories_by_name: dict[str, _CategoryInfo],
+    categories_by_id: dict[str, _CategoryInfo],
     rule_engine: RuleEngine,
     seen_keys: dict[_OrdinalKey, int],
-) -> tuple[int, int, dict[str, str]]:
-    """Process a batch of rows using bulk insert with ON CONFLICT DO NOTHING.
-
-    Returns: (inserted_count, duplicates_count, errors_dict)
-    """
+) -> tuple[list[dict[str, object]], int, dict[str, str], list[tuple[str, dict[str, object]]]]:
+    """Synchronously parse, categorize, normalize, and hash a batch of CSV rows."""
     date_col = mapping.get("date") or "date"
     desc_col = mapping.get("description") or "description"
     amount_col = mapping.get("amount")
@@ -420,16 +422,16 @@ async def _process_batch(  # noqa: PLR0912, PLR0915
                 credit_col = credit_col or match
                 break
 
-    # Build list of transaction data for bulk insert
-    transactions_data = []
+    transactions_data: list[dict[str, object]] = []
     errors: dict[str, str] = {}
+    warnings: list[tuple[str, dict[str, object]]] = []
+    last_processed = start_idx
 
     for batch_idx, row in enumerate(batch):
         file_row_idx = start_idx + batch_idx + 1
-        job.processed = file_row_idx
+        last_processed = file_row_idx
 
         try:
-            # Parse row
             date_str = row.get(date_col, "").strip()
             if not date_str:
                 raise ValueError(f"Missing date in column '{date_col}'")  # noqa: TRY301
@@ -454,61 +456,62 @@ async def _process_batch(  # noqa: PLR0912, PLR0915
                 if debit_str:
                     amount_minor -= abs(parse_amount(debit_str, currency))
 
-            # Determine category from CSV mapping (explicit category column)
-            category_id = _resolve_category_id(row, category_col, categories_by_name, amount_minor)
+            category_id = _resolve_category_info_id(
+                row, category_col, categories_by_name, amount_minor
+            )
 
-            # Apply categorization rules if no explicit category was found
             if category_id is None:
                 match_result: MatchResult = rule_engine.match(description)
                 if match_result.matched and match_result.category_id:
-                    matched_category = categories_by_id.get(match_result.category_id)
-                    # Validate category kind matches amount sign
-                    if matched_category:
-                        if (matched_category.kind == "expense" and amount_minor < 0) or (
-                            matched_category.kind == "income" and amount_minor > 0
+                    matched_info = categories_by_id.get(match_result.category_id)
+                    if matched_info:
+                        matched_id, matched_name, matched_kind = matched_info
+                        if (matched_kind == "expense" and amount_minor < 0) or (
+                            matched_kind == "income" and amount_minor > 0
                         ):
-                            category_id = matched_category.id
+                            category_id = matched_id
                         else:
-                            # Category kind doesn't match amount sign - log but don't fail
                             error_key = f"row_{file_row_idx}_category"
                             errors[error_key] = (
-                                f"Rule matched category '{matched_category.name}' but "
-                                f"kind '{matched_category.kind}' doesn't match amount sign"
+                                f"Rule matched category '{matched_name}' but "
+                                f"kind '{matched_kind}' doesn't match amount sign"
                             )
-                            logger.warning(
-                                "import_category_kind_mismatch",
-                                job_id=str(job.id),
-                                row=file_row_idx,
-                                category=matched_category.name,
-                                kind=matched_category.kind,
-                                amount_minor=amount_minor,
+                            warnings.append(
+                                (
+                                    "import_category_kind_mismatch",
+                                    {
+                                        "row": file_row_idx,
+                                        "category": matched_name,
+                                        "kind": matched_kind,
+                                        "amount_minor": amount_minor,
+                                    },
+                                )
                             )
                     else:
-                        # Matched category not found in loaded categories
                         error_key = f"row_{file_row_idx}_category"
                         errors[error_key] = "Matched category not found"
-                        logger.warning(
-                            "import_category_not_found",
-                            job_id=str(job.id),
-                            row=file_row_idx,
-                            category_id=match_result.category_id,
+                        warnings.append(
+                            (
+                                "import_category_not_found",
+                                {
+                                    "row": file_row_idx,
+                                    "category_id": match_result.category_id,
+                                },
+                            )
                         )
 
-            # Normalize description for hash
             norm_desc = normalize_description(description)
 
-            # Track ordinal for this (booked_on, amount_minor, norm_desc) combination
             key = (booked_on, amount_minor, norm_desc)
             ordinal = seen_keys.get(key, 0) + 1
             seen_keys[key] = ordinal
 
-            # Compute import hash
             import_hash = compute_import_hash(booked_on, amount_minor, norm_desc, ordinal)
 
             transactions_data.append(
                 {
-                    "user_id": job.user_id,
-                    "account_id": job.account_id,
+                    "user_id": user_id,
+                    "account_id": account_id,
                     "category_id": category_id,
                     "booked_on": booked_on,
                     "amount_minor": amount_minor,
@@ -520,26 +523,72 @@ async def _process_batch(  # noqa: PLR0912, PLR0915
         except Exception as e:
             error_key = f"row_{file_row_idx}"
             errors[error_key] = str(e)
-            logger.warning("import_row_error", job_id=str(job.id), row=file_row_idx, error=str(e))
+            warnings.append(("import_row_error", {"row": file_row_idx, "error": str(e)}))
+
+    return transactions_data, last_processed, errors, warnings
+
+
+async def _process_batch(
+    session: AsyncSession,
+    job: ImportJob,
+    batch: list[dict[str, str]],
+    start_idx: int,
+    currency: str,
+    mapping: dict[str, str],
+    categories_by_name: dict[str, Category],
+    categories_by_id: dict[str, Category],
+    rule_engine: RuleEngine,
+    seen_keys: dict[_OrdinalKey, int],
+) -> tuple[int, int, dict[str, str]]:
+    """Process a batch of rows off the event loop, then bulk insert with ON CONFLICT DO NOTHING.
+
+    Returns: (inserted_count, duplicates_count, errors_dict)
+    """
+    cat_info_by_name: dict[str, _CategoryInfo] = {
+        name: (cat.id, cat.name, cat.kind) for name, cat in categories_by_name.items()
+    }
+    cat_info_by_id: dict[str, _CategoryInfo] = {
+        cat_id: (cat.id, cat.name, cat.kind) for cat_id, cat in categories_by_id.items()
+    }
+
+    transactions_data, last_processed, errors, warnings = await asyncio.to_thread(
+        _prepare_batch_sync,
+        job.user_id,
+        job.account_id,
+        batch,
+        start_idx,
+        currency,
+        mapping,
+        cat_info_by_name,
+        cat_info_by_id,
+        rule_engine,
+        seen_keys,
+    )
+    job.processed = last_processed
+
+    for event_name, payload in warnings:
+        logger.warning(event_name, job_id=str(job.id), **payload)
 
     if not transactions_data:
         return 0, 0, errors
 
-    # Bulk insert with ON CONFLICT DO NOTHING on (account_id, import_hash)
-    # The unique constraint uq_transactions_account_import_hash handles deduplication
-    # Use RETURNING id to get count of actually inserted rows
-    stmt = (
-        pg_insert(Transaction)
-        .values(transactions_data)
-        .on_conflict_do_nothing(
-            index_elements=["account_id", "import_hash"],
+    # Bulk insert in small chunks to avoid slow SQLAlchemy multi-row compilation on the loop.
+    # The unique constraint uq_transactions_account_import_hash handles deduplication.
+    inserted = 0
+    chunk_size = 50
+    for chunk_start in range(0, len(transactions_data), chunk_size):
+        chunk = transactions_data[chunk_start : chunk_start + chunk_size]
+        stmt = (
+            pg_insert(Transaction)
+            .values(chunk)
+            .on_conflict_do_nothing(
+                index_elements=["account_id", "import_hash"],
+            )
+            .returning(Transaction.id)
         )
-        .returning(Transaction.id)
-    )
-    result = await session.execute(stmt)
+        result = await session.execute(stmt)
+        inserted += len(result.scalars().all())
 
-    # Count of returned rows = actually inserted
-    inserted = len(result.scalars().all())
     duplicates = len(transactions_data) - inserted
 
     return inserted, duplicates, errors

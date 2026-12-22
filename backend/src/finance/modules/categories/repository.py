@@ -1,3 +1,5 @@
+import asyncio
+from collections import defaultdict
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
@@ -6,6 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finance.modules.categories.models import Category, CategoryRule
 from finance.modules.categories.rule_engine import Rule, RuleEngine
 from finance.modules.transactions.models import Transaction
+
+
+def _match_transactions_sync(
+    engine: RuleEngine, items: list[tuple[UUID, str]]
+) -> list[tuple[UUID, UUID]]:
+    """Run rule matching synchronously off the event loop."""
+    matches: list[tuple[UUID, UUID]] = []
+    for txn_id, description in items:
+        match_result = engine.match(description)
+        if match_result.matched and match_result.category_id is not None:
+            matches.append((txn_id, UUID(match_result.category_id)))
+    return matches
 
 
 class CategoryRepository:
@@ -164,23 +178,43 @@ class CategoryRepository:
         ]
         engine = RuleEngine(rule_objects)
 
-        # Get all uncategorized transactions for the user
-        stmt = select(Transaction).where(
-            Transaction.user_id == user_id, Transaction.category_id.is_(None)
-        )
-        result = await self.session.execute(stmt)
-        transactions = list(result.scalars().all())
+        # Process uncategorized transactions in bounded keyset pages off the event loop
+        page_size = 500
+        last_id: UUID | None = None
+        total_updated = 0
 
-        if not transactions:
-            return 0
+        while True:
+            stmt = (
+                select(Transaction.id, Transaction.description)
+                .where(Transaction.user_id == user_id, Transaction.category_id.is_(None))
+                .order_by(Transaction.id)
+                .limit(page_size)
+            )
+            if last_id is not None:
+                stmt = stmt.where(Transaction.id > last_id)
 
-        # Apply rules to each transaction
-        updated = 0
-        for txn in transactions:
-            result = engine.match(txn.description)
-            if result.matched:
-                txn.category_id = UUID(result.category_id)
-                updated += 1
+            result = await self.session.execute(stmt)
+            rows = result.all()
+            if not rows:
+                break
 
-        await self.session.flush()
-        return updated
+            last_id = rows[-1].id
+            items = [(row.id, row.description) for row in rows]
+            matches = await asyncio.to_thread(_match_transactions_sync, engine, items)
+
+            if matches:
+                matches_by_category: dict[UUID, list[UUID]] = defaultdict(list)
+                for txn_id, matched_category_id in matches:
+                    matches_by_category[matched_category_id].append(txn_id)
+
+                for matched_category_id, txn_ids in matches_by_category.items():
+                    await self.session.execute(
+                        update(Transaction)
+                        .where(Transaction.id.in_(txn_ids), Transaction.user_id == user_id)
+                        .values(category_id=matched_category_id)
+                    )
+                total_updated += len(matches)
+
+        if total_updated:
+            await self.session.flush()
+        return total_updated

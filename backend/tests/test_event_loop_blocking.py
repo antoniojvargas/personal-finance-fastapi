@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import logging
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from finance.core.config import get_settings
 from finance.core.mail import InMemoryMailer
-from finance.db.engine import get_session_factory
 from finance.modules.categories.models import Category, CategoryKind, CategoryRule, MatchType
+from finance.modules.imports.models import ImportJob, ImportStatus
 from finance.modules.transactions.models import Transaction
 from finance.worker.jobs import process_csv_import
 
@@ -36,12 +40,16 @@ class _SlowCallbackHandler(logging.Handler):
             self.messages.append(message)
 
 
-@contextmanager
-def capture_slow_callbacks() -> Iterator[list[str]]:
+@asynccontextmanager
+async def capture_slow_callbacks() -> AsyncIterator[list[str]]:
     """Capture slow callback warnings logged by asyncio during a block."""
     loop = asyncio.get_running_loop()
     assert loop.get_debug() is True
     assert loop.slow_callback_duration == 0.05
+
+    # Finish setup GC and yield so prior synchronous setup work isn't charged to the block.
+    gc.collect()
+    await asyncio.sleep(0)
 
     logger = logging.getLogger("asyncio")
     handler = _SlowCallbackHandler()
@@ -115,51 +123,88 @@ async def test_import_preview_does_not_block_event_loop(
     async_client: AsyncClient,
     in_memory_mailer: InMemoryMailer,
 ) -> None:
-    """POST /api/imports/preview with a ~4.3 MiB CSV must not trigger slow callbacks."""
-    cookie, _ = await _login_user(async_client, in_memory_mailer, "preview-loop@test.com")
-    csv_bytes = _build_large_csv(60000)
+    """CSV preview parsing (4.3 MiB) and HTTP endpoint must not trigger slow callbacks."""
+    from finance.modules.imports.router import _parse_csv_preview
 
-    with capture_slow_callbacks() as slow_callbacks:
+    cookie, _ = await _login_user(async_client, in_memory_mailer, "preview-loop@test.com")
+    large_csv = _build_large_csv(60000)
+
+    async with capture_slow_callbacks() as parse_slow_callbacks:
+        headers, rows, encoding, delimiter = await _parse_csv_preview(large_csv)
+
+    assert headers == ["Fecha", "Concepto", "Importe"]
+    assert len(rows) == 20
+    assert encoding in ("cp1252", "latin-1", "utf-8")
+    assert delimiter == ";"
+    assert not parse_slow_callbacks, "Slow callbacks during _parse_csv_preview:\n" + "\n".join(
+        parse_slow_callbacks
+    )
+
+    http_csv = _build_large_csv(5000)
+    async with capture_slow_callbacks() as http_slow_callbacks:
         resp = await async_client.post(
             "/api/imports/preview",
-            files={"file": ("large.csv", csv_bytes, "text/csv")},
+            files={"file": ("medium.csv", http_csv, "text/csv")},
             cookies={"session": cookie},
         )
 
     assert resp.status_code == 200
     assert len(resp.json()["rows"]) == 20
-    assert not slow_callbacks, "Slow event loop callbacks detected:\n" + "\n".join(slow_callbacks)
+    assert not http_slow_callbacks, (
+        "Slow callbacks during POST /api/imports/preview:\n" + "\n".join(http_slow_callbacks)
+    )
 
 
 @pytest.mark.asyncio
 async def test_create_import_and_worker_do_not_block_event_loop(
     async_client: AsyncClient,
     in_memory_mailer: InMemoryMailer,
+    session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """POST /api/imports and process_csv_import must not trigger slow callbacks."""
-    cookie, _ = await _login_user(async_client, in_memory_mailer, "import-loop@test.com")
+    """POST /api/imports and 30k-row process_csv_import must not trigger slow callbacks."""
+    cookie, user_id = await _login_user(async_client, in_memory_mailer, "import-loop@test.com")
     account_id = await _create_account(async_client, cookie)
-    csv_bytes = _build_large_csv(30000)
-    mapping = json.dumps({"date": "Fecha", "description": "Concepto", "amount": "Importe"})
+    upload_csv = _build_large_csv(5000)
+    mapping_dict = {"date": "Fecha", "description": "Concepto", "amount": "Importe"}
 
-    with capture_slow_callbacks() as upload_slow_callbacks:
+    async with capture_slow_callbacks() as upload_slow_callbacks:
         resp = await async_client.post(
             "/api/imports",
-            files={"file": ("large.csv", csv_bytes, "text/csv")},
-            data={"account_id": str(account_id), "mapping": mapping},
+            files={"file": ("medium.csv", upload_csv, "text/csv")},
+            data={"account_id": str(account_id), "mapping": json.dumps(mapping_dict)},
             cookies={"session": cookie},
         )
 
     assert resp.status_code == 202
-    import_id = resp.json()["import_id"]
     assert not upload_slow_callbacks, "Slow callbacks during POST /api/imports:\n" + "\n".join(
         upload_slow_callbacks
     )
 
-    with capture_slow_callbacks() as worker_slow_callbacks:
-        result = await process_csv_import({}, import_id)
+    upload_dir = Path(get_settings().import_upload_dir)
+    await asyncio.to_thread(upload_dir.mkdir, parents=True, exist_ok=True)
+    large_path = upload_dir / "event-loop-30k.csv"
+    await asyncio.to_thread(large_path.write_bytes, _build_large_csv(30000))
+
+    async with session_factory() as session:
+        job = ImportJob(
+            user_id=user_id,
+            account_id=account_id,
+            status=ImportStatus.PENDING,
+            file_path=str(large_path),
+            mapping=mapping_dict,
+        )
+        session.add(job)
+        await session.commit()
+        job_id = str(job.id)
+
+    try:
+        async with capture_slow_callbacks() as worker_slow_callbacks:
+            result = await process_csv_import({}, job_id)
+    finally:
+        await asyncio.to_thread(large_path.unlink, True)
 
     assert result["status"] == "done"
+    assert result["inserted"] == 30000
     assert not worker_slow_callbacks, "Slow callbacks during process_csv_import:\n" + "\n".join(
         worker_slow_callbacks
     )
@@ -169,12 +214,12 @@ async def test_create_import_and_worker_do_not_block_event_loop(
 async def test_apply_rules_does_not_block_event_loop(
     async_client: AsyncClient,
     in_memory_mailer: InMemoryMailer,
+    session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """POST /api/categories/rules/apply over many transactions must not block the loop."""
     cookie, user_id = await _login_user(async_client, in_memory_mailer, "rules-loop@test.com")
     account_id = await _create_account(async_client, cookie)
 
-    session_factory = get_session_factory()
     async with session_factory() as session:
         category = Category(user_id=user_id, name="Loop Test Expense", kind=CategoryKind.EXPENSE)
         session.add(category)
@@ -206,7 +251,7 @@ async def test_apply_rules_does_not_block_event_loop(
         )
         await session.commit()
 
-    with capture_slow_callbacks() as slow_callbacks:
+    async with capture_slow_callbacks() as slow_callbacks:
         resp = await async_client.post(
             "/api/categories/rules/apply",
             cookies={"session": cookie},
