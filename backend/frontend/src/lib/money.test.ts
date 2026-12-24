@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import sharedMoneyCases from '../../../../shared/money-cases.json';
 import {
   getDecimals,
   formatMoney,
@@ -295,6 +296,28 @@ describe('money utilities', () => {
       const formatted = formatMoneyObject(parsed, 'en-US');
       expect(formatted).toContain('123.45');
       expect(formatted).toContain('€');
+    });
+  });
+
+  describe('shared money-cases.json parity', () => {
+    it('contains 40 shared cases', () => {
+      expect(sharedMoneyCases.cases).toHaveLength(40);
+    });
+
+    it.each(sharedMoneyCases.cases)(
+      '$id',
+      ({ input, currency, locale, expected_minor, expected_currency }) => {
+        const result = parseMoney(input, currency, locale);
+        expect(result.amountMinor).toBe(expected_minor);
+        expect(result.currency).toBe(expected_currency);
+      }
+    );
+
+    it('uses exact banker rounding on divideMoney', () => {
+      expect(divideMoney(createMoney(1, 'EUR'), 2).amountMinor).toBe(0);
+      expect(divideMoney(createMoney(3, 'EUR'), 2).amountMinor).toBe(2);
+      expect(divideMoney(createMoney(5, 'EUR'), 2).amountMinor).toBe(2);
+      expect(divideMoney(createMoney(-3, 'EUR'), 2).amountMinor).toBe(-2);
     });
   });
 

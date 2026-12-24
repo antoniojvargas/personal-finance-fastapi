@@ -1,8 +1,17 @@
+import json
+from pathlib import Path
+from typing import Any
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from finance.core.money import Money
+
+SHARED_MONEY_CASES_PATH = Path(__file__).resolve().parents[2] / "shared" / "money-cases.json"
+SHARED_MONEY_CASES: list[dict[str, Any]] = json.loads(
+    SHARED_MONEY_CASES_PATH.read_text(encoding="utf-8")
+)["cases"]
 
 
 class TestMoney:
@@ -119,6 +128,29 @@ class TestMoney:
         original = Money(12345, "EUR")
         parsed = Money.parse(original.format())
         assert parsed == original
+
+    def test_shared_money_cases_count(self) -> None:
+        assert len(SHARED_MONEY_CASES) == 40
+
+    @pytest.mark.parametrize(
+        "case",
+        SHARED_MONEY_CASES,
+        ids=[case["id"] for case in SHARED_MONEY_CASES],
+    )
+    def test_shared_money_cases_parity(self, case: dict[str, Any]) -> None:
+        parsed = Money.parse(case["input"], case["currency"], locale=case["locale"])
+        assert parsed.amount_minor == case["expected_minor"]
+        assert parsed.currency == case["expected_currency"]
+
+    def test_bool_rejected_as_amount(self) -> None:
+        with pytest.raises(TypeError):
+            Money(True, "EUR")
+
+    def test_div_bankers_rounding(self) -> None:
+        assert (Money(1, "EUR") / 2).amount_minor == 0
+        assert (Money(3, "EUR") / 2).amount_minor == 2
+        assert (Money(5, "EUR") / 2).amount_minor == 2
+        assert (Money(-3, "EUR") / 2).amount_minor == -2
 
     def test_round_trip_parse_format(self) -> None:
         """Test that parse -> format returns equivalent string (modulo formatting)."""

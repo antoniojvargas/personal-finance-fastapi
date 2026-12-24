@@ -95,13 +95,90 @@ export function formatMoney(amountMinor: number, currency: string, locale = 'es-
   }).format(major);
 }
 
+const TRAILING_CURRENCY_RE = /^(.*\S)\s+([A-Za-z]{3})$/;
+const CANONICAL_DECIMAL_RE = /^[+-]?\d+(?:\.\d+)?$/;
+const WHITESPACE_GROUPS = [' ', '\u00a0', '\u202f'];
+const APOSTROPHE_GROUPS = ["'", '\u2019'];
+
+/**
+ * Resolves locale decimal and grouping separators using a 7-digit sample so
+ * locales that omit grouping on 4-digit numbers (e.g. es-ES) are accurate.
+ */
+function getLocaleSeparators(locale: string): { decimalSep: string; groupSeps: string[] } {
+  const normalizedLocale = locale.trim().replace('_', '-');
+  const nf = new Intl.NumberFormat(normalizedLocale);
+  const partsFormatted = nf.formatToParts(1234567.89);
+  const decimalSep = partsFormatted.find(p => p.type === 'decimal')?.value ?? '.';
+  const rawGroup = partsFormatted.find(p => p.type === 'group')?.value;
+
+  const groupSet = new Set<string>();
+  if (rawGroup && rawGroup !== decimalSep) {
+    groupSet.add(rawGroup);
+  }
+  if (rawGroup && WHITESPACE_GROUPS.includes(rawGroup)) {
+    for (const ws of WHITESPACE_GROUPS) {
+      groupSet.add(ws);
+    }
+  }
+  if (rawGroup && APOSTROPHE_GROUPS.includes(rawGroup)) {
+    for (const ap of APOSTROPHE_GROUPS) {
+      groupSet.add(ap);
+    }
+  }
+  return { decimalSep, groupSeps: Array.from(groupSet) };
+}
+
+/**
+ * Parses a canonical decimal string (e.g. "-12.345") into minor units using
+ * exact BigInt arithmetic and banker's rounding (ROUND_HALF_EVEN).
+ */
+function roundDecimalToMinor(normalized: string, decimals: number): number {
+  const negative = normalized.startsWith('-');
+  const unsigned = normalized.replace(/^[+-]/, '');
+  const [intPart, fracPart = ''] = unsigned.split('.');
+
+  const paddedFrac = fracPart.padEnd(decimals, '0');
+  const keptDigits = intPart + paddedFrac.slice(0, decimals);
+  const remainder = paddedFrac.slice(decimals);
+
+  let magnitude = BigInt(keptDigits);
+  if (remainder.length > 0) {
+    const first = remainder[0];
+    const restNonZero = /[1-9]/.test(remainder.slice(1));
+    if (first > '5' || (first === '5' && restNonZero)) {
+      magnitude += 1n;
+    } else if (first === '5' && !restNonZero && magnitude % 2n !== 0n) {
+      magnitude += 1n;
+    }
+  }
+
+  const signed = negative && magnitude !== 0n ? -magnitude : magnitude;
+  return Number(signed);
+}
+
+/**
+ * Divides two integers using exact BigInt banker's rounding (ROUND_HALF_EVEN).
+ */
+function divRoundHalfEven(numerator: number, divisor: number): number {
+  const neg = numerator < 0 !== divisor < 0;
+  const num = BigInt(Math.abs(numerator));
+  const den = BigInt(Math.abs(divisor));
+  let quotient = num / den;
+  const rem = num % den;
+  const twiceRem = rem * 2n;
+  if (twiceRem > den || (twiceRem === den && quotient % 2n !== 0n)) {
+    quotient += 1n;
+  }
+  return Number(neg && quotient !== 0n ? -quotient : quotient);
+}
+
 /**
  * Parses a money string into minor units.
  *
  * Expected format: "<amount> [CURRENCY]" where amount may contain
- * decimal separator according to locale.
+ * grouping and decimal separators according to locale.
  *
- * @param text - Money string to parse (e.g., "1.234,56 €" or "123.45 EUR")
+ * @param text - Money string to parse (e.g., "1.234,56 EUR" or "123.45 EUR")
  * @param currency - Expected currency code (required if not in string)
  * @param locale - BCP 47 locale tag for parsing (default: 'es-ES')
  * @returns Amount in minor units
@@ -117,91 +194,50 @@ export function parseMoney(
     throw new Error('Empty money string');
   }
 
-  // Split amount and currency - try to detect currency at the end
-  const parts = trimmed.split(/\s+/);
+  // Peel trailing 3-letter currency code even when amount contains space grouping.
   let amountStr: string;
   let parsedCurrency: string;
-
-  if (parts.length === 1) {
-    amountStr = parts[0];
-    if (currency === null) {
-      throw new Error('Currency must be provided when not in string');
-    }
-    parsedCurrency = normalizeCurrency(currency);
-  } else if (parts.length === 2) {
-    amountStr = parts[0];
-    parsedCurrency = normalizeCurrency(parts[1]);
+  const match = TRAILING_CURRENCY_RE.exec(trimmed);
+  if (match) {
+    amountStr = match[1];
+    parsedCurrency = normalizeCurrency(match[2]);
     if (currency !== null && parsedCurrency !== normalizeCurrency(currency)) {
       throw new Error(`Currency mismatch: ${parsedCurrency} != ${normalizeCurrency(currency)}`);
     }
   } else {
+    if (currency === null) {
+      throw new Error('Currency must be provided when not in string');
+    }
+    amountStr = trimmed;
+    parsedCurrency = normalizeCurrency(currency);
+  }
+
+  const { decimalSep, groupSeps } = getLocaleSeparators(locale);
+
+  for (const ch of amountStr) {
+    if (/\s/.test(ch) && !groupSeps.includes(ch)) {
+      throw new Error(`Invalid money format: ${text}`);
+    }
+  }
+
+  let normalized = amountStr;
+  for (const sep of groupSeps) {
+    normalized = normalized.split(sep).join('');
+  }
+  if (decimalSep !== '.') {
+    if (normalized.includes('.')) {
+      throw new Error(`Invalid amount format: ${amountStr}`);
+    }
+    normalized = normalized.replace(decimalSep, '.');
+  }
+
+  if (!CANONICAL_DECIMAL_RE.test(normalized)) {
     throw new Error(`Invalid money format: ${text}`);
   }
 
   const decimals = getDecimals(parsedCurrency);
-
-  // Parse amount using Intl.NumberFormat's parse capability
-  // We need to handle different decimal separators
-  // For es-ES: 1.234,56 (dot as thousand sep, comma as decimal)
-  // For en-US: 1,234.56 (comma as thousand sep, dot as decimal)
-  // Strategy: try to parse with the locale's expected format
-
-  // First, try to parse using the locale's number format
-  try {
-    // Create a NumberFormat to understand the locale's decimal separator
-    const nf = new Intl.NumberFormat(locale);
-    const partsFormatted = nf.formatToParts(1234.56);
-    const decimalSeparator = partsFormatted.find(p => p.type === 'decimal')?.value ?? '.';
-    const groupSeparator = partsFormatted.find(p => p.type === 'group')?.value ?? ',';
-
-    // Normalize the amount string: remove group separators, convert decimal separator to '.'
-    let normalized = amountStr
-      .replace(new RegExp(`\\${groupSeparator}`, 'g'), '')
-      .replace(new RegExp(`\\${decimalSeparator}`), '.');
-
-    // Handle case where there might be multiple decimal separators (malformed)
-    const dotIndex = normalized.lastIndexOf('.');
-    if (dotIndex !== normalized.indexOf('.')) {
-      // Multiple dots - assume first are group separators
-      normalized = normalized.replace(/\./g, '').replace(/,/g, '.');
-    }
-
-    const amount = parseFloat(normalized);
-    if (isNaN(amount)) {
-      throw new Error('Invalid number');
-    }
-
-    // Convert to minor units with proper rounding (banker's rounding)
-    let amountMinor: number;
-    if (decimals > 0) {
-      const multiplier = Math.pow(10, decimals);
-      // Use banker's rounding (round half to even)
-      amountMinor = Math.round(amount * multiplier * 1e10) / 1e10;
-      amountMinor = Math.round(amountMinor);
-    } else {
-      amountMinor = Math.round(amount);
-    }
-
-    return { amountMinor, currency: parsedCurrency };
-  } catch {
-    // Fallback: simple parsing
-    const normalized = amountStr.replace(/,/g, '.');
-    const amount = parseFloat(normalized);
-    if (isNaN(amount)) {
-      throw new Error(`Invalid amount format: ${amountStr}`);
-    }
-
-    let amountMinor: number;
-    if (decimals > 0) {
-      const multiplier = Math.pow(10, decimals);
-      amountMinor = Math.round(amount * multiplier * 1e10) / 1e10;
-      amountMinor = Math.round(amountMinor);
-    } else {
-      amountMinor = Math.round(amount);
-    }
-
-    return { amountMinor, currency: parsedCurrency };
-  }
+  const amountMinor = roundDecimalToMinor(normalized, decimals);
+  return { amountMinor, currency: parsedCurrency };
 }
 
 /**
@@ -274,9 +310,7 @@ export function divideMoney(m: Money, divisor: number): Money {
   if (divisor === 0) {
     throw new Error('Cannot divide Money by zero');
   }
-  // Banker's rounding (round half to even)
-  const result = Math.round((m.amountMinor / divisor) * 1e10) / 1e10;
-  return createMoney(Math.round(result), m.currency);
+  return createMoney(divRoundHalfEven(m.amountMinor, divisor), m.currency);
 }
 
 /**
