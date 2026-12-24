@@ -43,6 +43,12 @@ class Transaction(Base, IDTimestampMixin):
         PG_UUID(as_uuid=True), nullable=True, index=True
     )
     import_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    import_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("import_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="transactions", lazy="raise")

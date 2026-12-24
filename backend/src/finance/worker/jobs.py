@@ -12,7 +12,7 @@ from uuid import UUID
 
 import chardet
 import redis.asyncio as redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -223,9 +223,41 @@ async def _file_exists_async(file_path: Path) -> bool:
     return await asyncio.to_thread(file_path.exists)
 
 
-async def _get_import_job(session: AsyncSession, job_id: UUID) -> ImportJob | None:
-    """Get import job by ID."""
+IMPORT_BATCH_SIZE = 500
+_ROW_ERROR_KEY_RE = re.compile(r"^row_\d+$")
+
+
+def _count_row_errors(errors: dict[str, str]) -> int:
+    """Count row-level failures that prevented inserting a transaction.
+
+    Category-mismatch warnings use ``row_<n>_category`` keys and still insert
+    the transaction, so they must not reduce the attempted row count.
+    """
+    return sum(1 for key in errors if _ROW_ERROR_KEY_RE.match(key))
+
+
+async def _recompute_job_counters(
+    session: AsyncSession, job: ImportJob, errors: dict[str, str]
+) -> None:
+    """Recalculate inserted and duplicates counts from PostgreSQL for this job."""
+    inserted = int(
+        await session.scalar(
+            select(func.count(Transaction.id)).where(Transaction.import_job_id == job.id)
+        )
+        or 0
+    )
+    attempted_valid = max(0, job.processed - _count_row_errors(errors))
+    job.inserted = inserted
+    job.duplicates = max(0, attempted_valid - inserted)
+
+
+async def _get_import_job(
+    session: AsyncSession, job_id: UUID, *, for_update: bool = False
+) -> ImportJob | None:
+    """Get import job by ID, optionally locking the row for update."""
     stmt = select(ImportJob).where(ImportJob.id == job_id)
+    if for_update:
+        stmt = stmt.with_for_update()
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
 
@@ -277,23 +309,32 @@ async def _get_user_rule_engine(session: AsyncSession, user_id: UUID) -> RuleEng
 
 
 async def _init_job(session: AsyncSession, job_id: UUID) -> ImportJob | ImportResult:
-    """Initialize job and validate it can be processed."""
-    job = await _get_import_job(session, job_id)
+    """Initialize or resume a pending/running import job under a row lock."""
+    job = await _get_import_job(session, job_id, for_update=True)
 
     if not job:
         logger.error("import_job_not_found", job_id=str(job_id))
         return {"status": "failed", "error": "Job not found"}
 
-    if job.status != ImportStatus.PENDING:
-        logger.warning("import_job_not_pending", job_id=str(job_id), status=job.status)
+    if job.status not in (ImportStatus.PENDING, ImportStatus.RUNNING):
+        logger.warning("import_job_not_resumable", job_id=str(job_id), status=job.status)
         return {"status": "skipped", "reason": f"Job status is {job.status}"}
 
-    # Update status to running
-    job.status = ImportStatus.RUNNING
-    job.processed = 0
-    job.inserted = 0
-    job.duplicates = 0
-    job.errors = {}
+    if job.status == ImportStatus.PENDING:
+        job.status = ImportStatus.RUNNING
+        job.processed = 0
+        job.last_committed_batch = -1
+        job.inserted = 0
+        job.duplicates = 0
+        job.errors = {}
+    else:
+        logger.info(
+            "import_job_resuming",
+            job_id=str(job_id),
+            last_committed_batch=job.last_committed_batch,
+            processed=job.processed,
+        )
+
     await session.flush()
     await _publish_progress(job)
 
@@ -384,28 +425,14 @@ def _resolve_category_info_id(
     return None
 
 
-def _prepare_batch_sync(  # noqa: PLR0912, PLR0915
-    user_id: UUID,
-    account_id: UUID,
-    batch: list[dict[str, str]],
-    start_idx: int,
-    currency: str,
-    mapping: dict[str, str],
-    categories_by_name: dict[str, _CategoryInfo],
-    categories_by_id: dict[str, _CategoryInfo],
-    rule_engine: RuleEngine,
-    seen_keys: dict[_OrdinalKey, int],
-) -> tuple[list[dict[str, object]], int, dict[str, str], list[tuple[str, dict[str, object]]]]:
-    """Synchronously parse, categorize, normalize, and hash a batch of CSV rows."""
-    date_col = mapping.get("date") or "date"
-    desc_col = mapping.get("description") or "description"
+def _resolve_amount_columns(
+    batch: list[dict[str, str]], mapping: dict[str, str]
+) -> tuple[str | None, str | None, str | None]:
+    """Resolve amount or debit/credit columns from mapping or CSV headers."""
     amount_col = mapping.get("amount")
-    category_col = mapping.get("category")
-
     debit_col = mapping.get("debit")
     credit_col = mapping.get("credit")
     if not amount_col and not (debit_col and credit_col):
-        # Auto-detect debit/credit columns from CSV headers when amount is omitted.
         headers_lower = {
             str(key).lower().strip(): str(key) for key in (batch[0].keys() if batch else [])
         }
@@ -421,6 +448,84 @@ def _prepare_batch_sync(  # noqa: PLR0912, PLR0915
             if match:
                 credit_col = credit_col or match
                 break
+    return amount_col, debit_col, credit_col
+
+
+def _parse_row_core(
+    row: dict[str, str],
+    date_col: str,
+    desc_col: str,
+    amount_col: str | None,
+    debit_col: str | None,
+    credit_col: str | None,
+    currency: str,
+) -> tuple[date, str, int]:
+    """Parse booked_on, description, and signed amount_minor for one CSV row."""
+    date_str = row.get(date_col, "").strip()
+    if not date_str:
+        raise ValueError(f"Missing date in column '{date_col}'")
+    booked_on = parse_date(date_str)
+
+    description = row.get(desc_col, "").strip() or "Imported transaction"
+
+    amount_str = (row.get(amount_col) or "").strip() if amount_col else ""
+    if amount_str:
+        amount_minor = parse_amount(amount_str, currency)
+    else:
+        debit_str = (row.get(debit_col) or "").strip() if debit_col else ""
+        credit_str = (row.get(credit_col) or "").strip() if credit_col else ""
+        if not debit_str and not credit_str:
+            column = amount_col or "debit/credit"
+            raise ValueError(f"Missing amount in column '{column}'")
+        amount_minor = 0
+        if credit_str:
+            amount_minor += abs(parse_amount(credit_str, currency))
+        if debit_str:
+            amount_minor -= abs(parse_amount(debit_str, currency))
+
+    return booked_on, description, amount_minor
+
+
+def _advance_seen_keys_sync(
+    prior_rows: list[dict[str, str]],
+    currency: str,
+    mapping: dict[str, str],
+    seen_keys: dict[_OrdinalKey, int],
+) -> None:
+    """Populate ordinal counters for already-committed batches when resuming."""
+    date_col = mapping.get("date") or "date"
+    desc_col = mapping.get("description") or "description"
+    amount_col, debit_col, credit_col = _resolve_amount_columns(prior_rows, mapping)
+    for row in prior_rows:
+        try:
+            booked_on, description, amount_minor = _parse_row_core(
+                row, date_col, desc_col, amount_col, debit_col, credit_col, currency
+            )
+        except Exception:  # noqa: S112
+            continue
+        norm_desc = normalize_description(description)
+        key = (booked_on, amount_minor, norm_desc)
+        seen_keys[key] = seen_keys.get(key, 0) + 1
+
+
+def _prepare_batch_sync(
+    user_id: UUID,
+    account_id: UUID,
+    batch: list[dict[str, str]],
+    start_idx: int,
+    currency: str,
+    mapping: dict[str, str],
+    categories_by_name: dict[str, _CategoryInfo],
+    categories_by_id: dict[str, _CategoryInfo],
+    rule_engine: RuleEngine,
+    seen_keys: dict[_OrdinalKey, int],
+    import_job_id: UUID | None = None,
+) -> tuple[list[dict[str, object]], int, dict[str, str], list[tuple[str, dict[str, object]]]]:
+    """Synchronously parse, categorize, normalize, and hash a batch of CSV rows."""
+    date_col = mapping.get("date") or "date"
+    desc_col = mapping.get("description") or "description"
+    category_col = mapping.get("category")
+    amount_col, debit_col, credit_col = _resolve_amount_columns(batch, mapping)
 
     transactions_data: list[dict[str, object]] = []
     errors: dict[str, str] = {}
@@ -432,29 +537,9 @@ def _prepare_batch_sync(  # noqa: PLR0912, PLR0915
         last_processed = file_row_idx
 
         try:
-            date_str = row.get(date_col, "").strip()
-            if not date_str:
-                raise ValueError(f"Missing date in column '{date_col}'")  # noqa: TRY301
-            booked_on = parse_date(date_str)
-
-            description = row.get(desc_col, "").strip()
-            if not description:
-                description = "Imported transaction"
-
-            amount_str = (row.get(amount_col) or "").strip() if amount_col else ""
-            if amount_str:
-                amount_minor = parse_amount(amount_str, currency)
-            else:
-                debit_str = (row.get(debit_col) or "").strip() if debit_col else ""
-                credit_str = (row.get(credit_col) or "").strip() if credit_col else ""
-                if not debit_str and not credit_str:
-                    column = amount_col or "debit/credit"
-                    raise ValueError(f"Missing amount in column '{column}'")  # noqa: TRY301
-                amount_minor = 0
-                if credit_str:
-                    amount_minor += abs(parse_amount(credit_str, currency))
-                if debit_str:
-                    amount_minor -= abs(parse_amount(debit_str, currency))
+            booked_on, description, amount_minor = _parse_row_core(
+                row, date_col, desc_col, amount_col, debit_col, credit_col, currency
+            )
 
             category_id = _resolve_category_info_id(
                 row, category_col, categories_by_name, amount_minor
@@ -517,6 +602,7 @@ def _prepare_batch_sync(  # noqa: PLR0912, PLR0915
                     "amount_minor": amount_minor,
                     "description": description,
                     "import_hash": import_hash,
+                    "import_job_id": import_job_id,
                 }
             )
 
@@ -563,6 +649,7 @@ async def _process_batch(
         cat_info_by_id,
         rule_engine,
         seen_keys,
+        job.id,
     )
     job.processed = last_processed
 
@@ -602,26 +689,32 @@ async def _process_rows(
     mapping: dict[str, str],
     categories_by_name: dict[str, Category],
 ) -> dict[str, str]:
-    """Process all CSV rows in batches of 500 using bulk insert."""
+    """Process CSV rows in resumable batches of 500 backed by DB checkpoints."""
     job.total = len(rows)
     await session.flush()
 
-    # Load user's categorization rules
     rule_engine = await _get_user_rule_engine(session, job.user_id)
-
-    # Load categories by ID for rule engine matching (rules return category_id)
     categories_by_id = await _get_user_categories_by_id(session, job.user_id)
 
-    errors: dict[str, str] = {}
+    # Start from any errors persisted by previously committed batches.
+    errors: dict[str, str] = dict(job.errors or {})
     seen_keys: dict[_OrdinalKey, int] = {}
 
-    # Process in batches of 500
-    batch_size = 500
-    total_inserted = 0
-    total_duplicates = 0
+    resume_batch = job.last_committed_batch + 1
+    resume_start_idx = resume_batch * IMPORT_BATCH_SIZE
+    if resume_start_idx > 0:
+        await asyncio.to_thread(
+            _advance_seen_keys_sync,
+            rows[: min(resume_start_idx, len(rows))],
+            currency,
+            mapping,
+            seen_keys,
+        )
 
-    for batch_start in range(0, len(rows), batch_size):
-        batch = rows[batch_start : batch_start + batch_size]
+    for batch_idx, batch_start in enumerate(
+        range(resume_start_idx, len(rows), IMPORT_BATCH_SIZE), start=resume_batch
+    ):
+        batch = rows[batch_start : batch_start + IMPORT_BATCH_SIZE]
 
         inserted, duplicates, batch_errors = await _process_batch(
             session,
@@ -636,23 +729,21 @@ async def _process_rows(
             seen_keys,
         )
 
-        total_inserted += inserted
-        total_duplicates += duplicates
         errors.update(batch_errors)
+        job.errors = dict(errors)
+        job.last_committed_batch = batch_idx
+        await _recompute_job_counters(session, job, errors)
 
-        job.inserted = total_inserted
-        job.duplicates = total_duplicates
-
-        # Commit after each batch so completed work persists on graceful shutdown
+        # Persist batch checkpoint and rows atomically before publishing progress.
         await session.flush()
         await session.commit()
 
-        # Publish progress to Redis Pub/Sub
         await _publish_progress(job)
 
         logger.info(
             "import_batch_completed",
             job_id=str(job.id),
+            batch_idx=batch_idx,
             batch_start=batch_start,
             batch_size=len(batch),
             inserted=inserted,
@@ -682,12 +773,14 @@ async def _publish_progress(job: ImportJob) -> None:
         logger.warning("import_progress_publish_failed", job_id=str(job.id), error=str(e))
 
 
-async def _finalize_job(job: ImportJob, errors: dict[str, str]) -> ImportResult:
-    """Finalize job status and return result."""
+async def _finalize_job(
+    session: AsyncSession, job: ImportJob, errors: dict[str, str]
+) -> ImportResult:
+    """Recalculate final counters from the database and finalize job status."""
+    await _recompute_job_counters(session, job, errors)
     no_successes = job.inserted == 0 and job.duplicates == 0
     job.status = ImportStatus.FAILED if errors and no_successes else ImportStatus.DONE
-    job.errors = errors
-    # Note: session.flush() will be called by caller
+    job.errors = dict(errors)
 
     logger.info(
         "import_job_completed",
@@ -758,7 +851,7 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             errors = await _process_rows(session, job, rows, currency, job.mapping, categories)
 
             # Finalize job
-            result = await _finalize_job(job, errors)
+            result = await _finalize_job(session, job, errors)
             await session.flush()
             await session.commit()
 
