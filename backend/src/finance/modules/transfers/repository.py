@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from finance.modules.transactions.models import Transaction
 
@@ -109,7 +109,6 @@ class TransferRepository:
                 Transaction.description,
                 Transaction.category_id,
                 Transaction.transfer_id,
-                Transaction.transfer_id,
                 Transaction.notes,
                 Transaction.created_at,
                 Transaction.updated_at,
@@ -120,13 +119,17 @@ class TransferRepository:
                 )
                 .label("rn"),
             )
-            .where(Transaction.user_id == user_id, Transaction.amount_minor < 0)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.transfer_id.is_not(None),
+                Transaction.amount_minor < 0,
+            )
             .subquery()
         )
 
         base_stmt = (
             select(Transaction)
-            .options(selectinload(Transaction.account))
+            .options(joinedload(Transaction.account))
             .where(Transaction.id.in_(select(from_subquery.c.id).where(from_subquery.c.rn == 1)))
         )
 
@@ -176,22 +179,30 @@ class TransferRepository:
             next_cursor = self._encode_cursor(next_txn.booked_on, next_txn.transfer_id)
             from_transactions = from_transactions[:limit]
 
-        # For each from_transaction, get the matching to_transaction
-        transfers = []
-        for from_txn in from_transactions:
-            to_stmt = (
-                select(Transaction)
-                .options(selectinload(Transaction.account))
-                .where(
-                    Transaction.transfer_id == from_txn.transfer_id,
-                    Transaction.user_id == user_id,
-                    Transaction.amount_minor > 0,
-                )
+        # Batch-load matching to_transactions and their accounts in a single query.
+        transfer_ids = [t.transfer_id for t in from_transactions if t.transfer_id is not None]
+        if not transfer_ids:
+            return [], next_cursor
+
+        to_stmt = (
+            select(Transaction)
+            .options(joinedload(Transaction.account))
+            .where(
+                Transaction.transfer_id.in_(transfer_ids),
+                Transaction.user_id == user_id,
+                Transaction.amount_minor > 0,
             )
-            to_result = await self.session.execute(to_stmt)
-            to_txn = to_result.scalar_one_or_none()
-            if to_txn:
-                transfers.append((from_txn, to_txn))
+        )
+        to_result = await self.session.execute(to_stmt)
+        to_by_transfer_id = {
+            txn.transfer_id: txn for txn in to_result.scalars().all() if txn.transfer_id is not None
+        }
+
+        transfers = [
+            (from_txn, to_by_transfer_id[from_txn.transfer_id])
+            for from_txn in from_transactions
+            if from_txn.transfer_id in to_by_transfer_id
+        ]
 
         return transfers, next_cursor
 
