@@ -1,6 +1,67 @@
+import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import ClassVar
+
+_TRAILING_CURRENCY_RE = re.compile(r"^(.*\S)\s+([A-Za-z]{3})$")
+_WHITESPACE_GROUPS = (" ", "\u00a0", "\u202f")
+_APOSTROPHE_GROUPS = ("'", "\u2019")
+_COMMA_DECIMAL_DOT_GROUP_LOCALES = frozenset(
+    {
+        "es-es",
+        "es-ar",
+        "es-cl",
+        "es-co",
+        "es-uy",
+        "de-de",
+        "de-at",
+        "it-it",
+        "pt-br",
+        "pt-pt",
+        "nl-nl",
+        "da-dk",
+    }
+)
+_COMMA_DECIMAL_SPACE_GROUP_LOCALES = frozenset(
+    {
+        "fr-fr",
+        "fr-ca",
+        "fr-be",
+        "pl-pl",
+        "sv-se",
+        "fi-fi",
+        "cs-cz",
+        "ru-ru",
+    }
+)
+_DOT_DECIMAL_APOSTROPHE_GROUP_LOCALES = frozenset({"de-ch", "fr-ch", "it-ch"})
+
+
+def _get_locale_separators(locale: str) -> tuple[str, tuple[str, ...]]:
+    """Return (decimal_separator, group_separators) for a locale tag."""
+    normalized = locale.strip().replace("_", "-").lower()
+    if normalized in _COMMA_DECIMAL_DOT_GROUP_LOCALES:
+        return ",", (".",)
+    if normalized in _COMMA_DECIMAL_SPACE_GROUP_LOCALES:
+        return ",", _WHITESPACE_GROUPS
+    if normalized in _DOT_DECIMAL_APOSTROPHE_GROUP_LOCALES:
+        return ".", _APOSTROPHE_GROUPS
+    return ".", (",",)
+
+
+def _normalize_amount_for_locale(amount_str: str, locale: str) -> str:
+    """Normalize a localized amount string to plain canonical decimal notation."""
+    decimal_sep, group_seps = _get_locale_separators(locale)
+    normalized = amount_str.strip()
+    for sep in group_seps:
+        normalized = normalized.replace(sep, "")
+    if decimal_sep != ".":
+        if "." in normalized:
+            raise ValueError(f"Invalid amount format: {amount_str!r}")
+        normalized = normalized.replace(decimal_sep, ".")
+    if normalized.count(".") > 1:
+        raise ValueError(f"Invalid amount format: {amount_str!r}")
+    return normalized
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +116,7 @@ class Money:
     _DEFAULT_DECIMALS: ClassVar[int] = 2
 
     def __post_init__(self) -> None:
-        if not isinstance(self.amount_minor, int):
+        if isinstance(self.amount_minor, bool) or not isinstance(self.amount_minor, int):
             raise TypeError(f"amount_minor must be int, got {type(self.amount_minor).__name__}")
         if not isinstance(self.currency, str):
             raise TypeError(f"currency must be str, got {type(self.currency).__name__}")
@@ -91,19 +152,22 @@ class Money:
         return Money(-self.amount_minor, self.currency)
 
     def __mul__(self, factor: int) -> "Money":
-        if not isinstance(factor, int):
+        if isinstance(factor, bool) or not isinstance(factor, int):
             return NotImplemented
         return Money(self.amount_minor * factor, self.currency)
 
     __rmul__ = __mul__
 
     def __truediv__(self, divisor: int) -> "Money":
-        if not isinstance(divisor, int):
+        if isinstance(divisor, bool) or not isinstance(divisor, int):
             return NotImplemented
         if divisor == 0:
             raise ZeroDivisionError("Cannot divide Money by zero")
-        # Use integer division with rounding to nearest, ties to even
-        return Money(round(self.amount_minor / divisor), self.currency)
+        # Exact decimal division with banker's rounding (round half to even).
+        quotient = (Decimal(self.amount_minor) / Decimal(divisor)).quantize(
+            Decimal("1"), rounding=ROUND_HALF_EVEN
+        )
+        return Money(int(quotient), self.currency)
 
     def abs(self) -> "Money":
         return Money(abs(self.amount_minor), self.currency)
@@ -134,43 +198,45 @@ class Money:
         return f"{formatted} {self.currency}"
 
     @classmethod
-    def parse(cls, text: str, currency: str | None = None) -> "Money":
+    def parse(cls, text: str, currency: str | None = None, locale: str = "en-US") -> "Money":
         """
-        Parse money from text string.
+        Parse money from text string using locale-aware separators.
 
         Expected format: "<amount> [CURRENCY]" where amount may contain
-        decimal separator according to locale.
+        grouping and decimal separators according to locale.
         """
         text = text.strip()
         if not text:
             raise ValueError("Empty money string")
 
-        # Split amount and currency
-        parts = text.split()
-        if len(parts) == 1:
-            amount_str = parts[0]
-            if currency is None:
-                raise ValueError("Currency must be provided when not in string")
-            curr = currency.casefold().upper()
-        elif len(parts) == 2:
-            amount_str, curr = parts
-            curr = curr.casefold().upper()
+        # Peel trailing 3-letter currency code even when amount contains space grouping.
+        match = _TRAILING_CURRENCY_RE.match(text)
+        if match:
+            amount_str = match.group(1)
+            curr = match.group(2).casefold().upper()
             if currency is not None and curr != currency.casefold().upper():
                 raise ValueError(f"Currency mismatch: {curr} != {currency}")
         else:
+            if currency is None:
+                raise ValueError("Currency must be provided when not in string")
+            amount_str = text
+            curr = currency.casefold().upper()
+
+        # Reject unrelated whitespace inside amounts (only valid space grouping allowed).
+        _decimal_sep, group_seps = _get_locale_separators(locale)
+        if any(ch.isspace() and ch not in group_seps for ch in amount_str):
             raise ValueError(f"Invalid money format: {text!r}")
 
         decimals = cls.get_decimals(curr)
+        normalized = _normalize_amount_for_locale(amount_str, locale)
+        if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", normalized):
+            raise ValueError(f"Invalid money format: {text!r}")
 
-        # Parse amount using Decimal for precision
-        # Handle different decimal separators
-        amount_str = amount_str.replace(",", ".")  # Assume . as decimal separator for parsing
         try:
-            amount = Decimal(amount_str)
+            amount = Decimal(normalized)
         except Exception as e:
             raise ValueError(f"Invalid amount format: {amount_str!r}") from e
 
-        # Convert to minor units
         if decimals > 0:
             multiplier = Decimal(10**decimals)
             amount_minor = int(

@@ -31,6 +31,7 @@ from alembic.config import Config as AlembicConfig
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from polyfactory.factories.sqlalchemy_factory import SQLAlchemyFactory
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -245,6 +246,42 @@ async def engine(database_url: str) -> AsyncGenerator[AsyncEngine, None]:
     eng = create_async_engine(database_url, pool_pre_ping=True, echo=False)
     yield eng
     await eng.dispose()
+
+
+class QueryCounter:
+    """Records SQL statements executed via SQLAlchemy's before_cursor_execute event."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    @property
+    def count(self) -> int:
+        return len(self.statements)
+
+    def reset(self) -> None:
+        self.statements.clear()
+
+
+@pytest.fixture
+def count_queries(engine: AsyncEngine) -> Generator[QueryCounter, None, None]:
+    """Count SQL statements executed on the test engine."""
+    counter = QueryCounter()
+
+    def _before_cursor_execute(
+        conn: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        counter.statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        yield counter
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _before_cursor_execute)
 
 
 @pytest.fixture(scope="function")
