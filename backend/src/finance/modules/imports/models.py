@@ -33,6 +33,9 @@ class ImportJob(Base, IDTimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default=ImportStatus.PENDING)
     total: Mapped[int] = mapped_column(nullable=False, default=0)
     processed: Mapped[int] = mapped_column(nullable=False, default=0)
+    last_committed_batch: Mapped[int] = mapped_column(
+        nullable=False, default=-1, server_default="-1"
+    )
     inserted: Mapped[int] = mapped_column(nullable=False, default=0)
     duplicates: Mapped[int] = mapped_column(nullable=False, default=0)
     errors: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
