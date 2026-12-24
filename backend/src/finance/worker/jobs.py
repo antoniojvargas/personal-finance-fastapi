@@ -5,7 +5,7 @@ import csv
 import hashlib
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
 from finance.core.logging import get_logger
 from finance.core.money import Money
@@ -224,7 +225,67 @@ async def _file_exists_async(file_path: Path) -> bool:
 
 
 IMPORT_BATCH_SIZE = 500
+ORPHAN_IMPORT_MAX_AGE_HOURS = 24
+DEFAULT_MAX_TRIES = 5
 _ROW_ERROR_KEY_RE = re.compile(r"^row_\d+$")
+
+
+def _resolve_clock(ctx: object) -> Clock:
+    """Extract an injected Clock from arq job context, or return the default Clock."""
+    if isinstance(ctx, dict) and "clock" in ctx:
+        clock: Clock = ctx["clock"]
+        return clock
+    return get_clock()
+
+
+def _is_final_attempt(ctx: object) -> bool:
+    """Return True when arq ctx indicates this attempt will not be retried."""
+    if not isinstance(ctx, dict) or "job_try" not in ctx:
+        return False
+    job_try = int(ctx["job_try"])
+    max_tries = int(ctx.get("max_tries", DEFAULT_MAX_TRIES))
+    return job_try >= max_tries
+
+
+def _resolve_upload_path(file_path_str: str) -> Path | None:
+    """Resolve an uploaded CSV path and ensure it stays inside import_upload_dir."""
+    upload_dir = Path(get_settings().import_upload_dir).resolve()
+    candidate = Path(file_path_str).resolve()
+    if candidate == upload_dir or not candidate.is_relative_to(upload_dir):
+        logger.warning(
+            "import_file_outside_upload_dir",
+            file_path=str(candidate),
+            upload_dir=str(upload_dir),
+        )
+        return None
+    return candidate
+
+
+async def _delete_file_async(file_path: Path) -> bool:
+    """Delete a file off the event loop; return True if removed."""
+
+    def _unlink() -> bool:
+        try:
+            file_path.unlink()
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            logger.warning("import_file_delete_failed", file_path=str(file_path), error=str(exc))
+            return False
+        else:
+            return True
+
+    return await asyncio.to_thread(_unlink)
+
+
+async def _cleanup_job_file(job: ImportJob, file_path: Path) -> None:
+    """Delete a finished job's CSV file if it resides in the upload directory."""
+    safe_path = _resolve_upload_path(str(file_path))
+    if safe_path is not None:
+        deleted = await _delete_file_async(safe_path)
+        if deleted:
+            logger.info("import_file_deleted", job_id=str(job.id), file_path=str(safe_path))
+    job.file_path = None
 
 
 def _count_row_errors(errors: dict[str, str]) -> int:
@@ -352,10 +413,19 @@ async def _validate_file_and_account(
         await _publish_progress(job)
         return {"status": "failed", "error": "File path is None"}
 
-    file_path = Path(job.file_path)
+    file_path = _resolve_upload_path(job.file_path)
+    if file_path is None:
+        job.status = ImportStatus.FAILED
+        job.errors = {"file": "Invalid file path"}
+        job.file_path = None
+        await session.flush()
+        await _publish_progress(job)
+        return {"status": "failed", "error": "Invalid file path"}
+
     if not await _file_exists_async(file_path):
         job.status = ImportStatus.FAILED
         job.errors = {"file": "File not found"}
+        job.file_path = None
         await session.flush()
         logger.error("import_file_not_found", job_id=str(job.id), file_path=str(file_path))
         await _publish_progress(job)
@@ -365,6 +435,7 @@ async def _validate_file_and_account(
     if not account:
         job.status = ImportStatus.FAILED
         job.errors = {"account": "Account not found"}
+        await _cleanup_job_file(job, file_path)
         await session.flush()
         await _publish_progress(job)
         return {"status": "failed", "error": "Account not found"}
@@ -803,6 +874,28 @@ async def _finalize_job(
     }
 
 
+async def _mark_job_failed_on_final_attempt(
+    session_factory: async_sessionmaker[AsyncSession],
+    job_id: str,
+    resolved_file_path: Path | None,
+    exc: Exception,
+) -> None:
+    """Mark job FAILED and remove its uploaded file once arq retries are exhausted."""
+    async with session_factory() as fail_session:
+        failed_job = await _get_import_job(fail_session, UUID(job_id), for_update=True)
+        if failed_job is None:
+            return
+        failed_job.status = ImportStatus.FAILED
+        failed_errors = dict(failed_job.errors or {})
+        failed_errors["fatal"] = str(exc)
+        failed_job.errors = failed_errors
+        if resolved_file_path is not None:
+            await _cleanup_job_file(failed_job, resolved_file_path)
+        await fail_session.flush()
+        await fail_session.commit()
+        await _publish_progress(failed_job)
+
+
 async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
     """
     Process CSV import job.
@@ -815,6 +908,8 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
     - type: column for transaction type "income"/"expense" (optional, inferred from amount sign)
     """
     session_factory = await get_worker_engine()
+    resolved_file_path: Path | None = None
+    terminal_cleanup_done = False
 
     async with session_factory() as session:
         try:
@@ -828,15 +923,19 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             # Validate file and account
             file_account = await _validate_file_and_account(session, job)
             if isinstance(file_account, dict):
+                terminal_cleanup_done = True
                 await session.commit()
                 return file_account
             file_path, currency = file_account
+            resolved_file_path = file_path
 
             # Read and parse CSV
             csv_result = await _read_and_parse_csv(file_path)
             if isinstance(csv_result, dict):
                 job.status = ImportStatus.FAILED
-                job.errors = {"encoding": csv_result["error"]}
+                job.errors = {"encoding": str(csv_result["error"])}
+                await _cleanup_job_file(job, file_path)
+                terminal_cleanup_done = True
                 await session.flush()
                 await session.commit()
                 await _publish_progress(job)
@@ -850,18 +949,93 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
             # Process rows in batches
             errors = await _process_rows(session, job, rows, currency, job.mapping, categories)
 
-            # Finalize job
+            # Finalize job and remove uploaded file (for both done and failed outcomes).
             result = await _finalize_job(session, job, errors)
+            job.file_path = None
             await session.flush()
             await session.commit()
+            await _delete_file_async(file_path)
+            logger.info("import_file_deleted", job_id=str(job.id), file_path=str(file_path))
+            terminal_cleanup_done = True
 
             # Publish final progress
             await _publish_progress(job)
-        except Exception:
+        except Exception as exc:
             await session.rollback()
+            if not terminal_cleanup_done and _is_final_attempt(ctx):
+                await _mark_job_failed_on_final_attempt(
+                    session_factory, job_id, resolved_file_path, exc
+                )
             raise
         else:
             return result
+
+
+def _scan_expired_files_sync(upload_dir_str: str, cutoff_ts: float) -> list[Path]:
+    """List regular files in upload_dir older than cutoff_ts (no traversal)."""
+    upload_dir = Path(upload_dir_str)
+    if not upload_dir.exists():
+        return []
+    resolved_dir = upload_dir.resolve()
+    expired: list[Path] = []
+    for entry in resolved_dir.iterdir():
+        try:
+            if not entry.is_file() or entry.is_symlink():
+                continue
+            resolved_entry = entry.resolve()
+            if not resolved_entry.is_relative_to(resolved_dir):
+                continue
+            if resolved_entry.stat().st_mtime < cutoff_ts:
+                expired.append(resolved_entry)
+        except OSError:
+            continue
+    return expired
+
+
+async def cleanup_orphan_import_files(
+    ctx: object,
+    max_age_hours: int = ORPHAN_IMPORT_MAX_AGE_HOURS,
+) -> dict[str, int]:
+    """Remove uploaded CSV files older than max_age_hours with no active import job."""
+    clock = _resolve_clock(ctx)
+    cutoff = clock.now() - timedelta(hours=max_age_hours)
+    upload_dir_str = get_settings().import_upload_dir
+
+    expired_files = await asyncio.to_thread(
+        _scan_expired_files_sync, upload_dir_str, cutoff.timestamp()
+    )
+    if not expired_files:
+        return {"scanned": 0, "deleted": 0}
+
+    session_factory = await get_worker_engine()
+    async with session_factory() as session:
+        stmt = select(ImportJob.file_path).where(
+            ImportJob.file_path.is_not(None),
+            ImportJob.status.in_((ImportStatus.PENDING, ImportStatus.RUNNING)),
+            ImportJob.updated_at >= cutoff,
+        )
+        result = await session.execute(stmt)
+        active_paths: set[str] = set()
+        for raw_path in result.scalars().all():
+            if raw_path:
+                resolved = _resolve_upload_path(raw_path)
+                if resolved is not None:
+                    active_paths.add(str(resolved))
+
+    deleted = 0
+    for candidate in expired_files:
+        if str(candidate) in active_paths:
+            continue
+        if await _delete_file_async(candidate):
+            deleted += 1
+
+    logger.info(
+        "orphan_import_files_cleaned",
+        scanned=len(expired_files),
+        deleted=deleted,
+        max_age_hours=max_age_hours,
+    )
+    return {"scanned": len(expired_files), "deleted": deleted}
 
 
 async def shutdown_worker(ctx: object) -> None:
