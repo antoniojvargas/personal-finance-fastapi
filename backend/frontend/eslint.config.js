@@ -76,4 +76,32 @@ export default defineConfig([
       'jsx-a11y/role-has-required-aria-props': 'warn',
     },
   },
+  {
+    // Type-aware linting for API and realtime modules (realtime lives under src/hooks/)
+    files: [
+      'src/api/**/*.{ts,tsx}',
+      'src/realtime/**/*.{ts,tsx}',
+      'src/hooks/useRealtime.ts',
+      'src/hooks/useLedgerRealtimeSync.ts',
+    ],
+    ignores: [
+      'src/api/types.ts',
+      '**/__tests__/**',
+      '**/__mocks__/**',
+      '**/*.test.{ts,tsx}',
+    ],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/await-thenable': 'error',
+      '@typescript-eslint/no-unnecessary-type-assertion': 'error',
+      '@typescript-eslint/return-await': ['error', 'in-try-catch'],
+    },
+  },
 ])

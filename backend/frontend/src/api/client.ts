@@ -46,7 +46,7 @@ async function handleResponse<T>(fetchResponse: {
 
   // Return data if already parsed, otherwise parse JSON
   if (fetchResponse.data !== undefined) {
-    return fetchResponse.data as T;
+    return fetchResponse.data;
   }
   return response.json();
 }
