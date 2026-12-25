@@ -1,12 +1,10 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.deps import CurrentUser, SessionDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
-from finance.modules.auth.router import get_current_user
 from finance.modules.categories.schemas import (
     CategoryCreate,
     CategoryOut,
@@ -29,7 +27,7 @@ router = APIRouter(
 )
 
 
-def get_category_service(session: AsyncSession = Depends(get_session)) -> CategoryService:
+def get_category_service(session: SessionDep) -> CategoryService:
     from finance.modules.categories.repository import CategoryRepository
 
     return CategoryService(CategoryRepository(session))
@@ -49,7 +47,7 @@ def _build_tree(
 @router.post("", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 async def create_category(
     data: CategoryCreate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryOut:
     category = await service.create_category(user.id, data.name, data.kind, data.parent_id)
@@ -66,8 +64,8 @@ async def create_category(
 
 @router.get("", response_model=list[CategoryTreeOut])
 async def list_categories(
+    user: CurrentUser,
     kind: str | None = Query(None, pattern="^(expense|income)$"),
-    user=Depends(get_current_user),
     service: CategoryService = Depends(get_category_service),
 ) -> list[CategoryTreeOut]:
     categories = await service.list_categories(user.id, kind)
@@ -90,7 +88,7 @@ async def list_categories(
 @router.post("/rules", response_model=CategoryRuleOut, status_code=status.HTTP_201_CREATED)
 async def create_rule(
     data: CategoryRuleCreate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryRuleOut:
     rule = await service.create_rule(
@@ -110,7 +108,7 @@ async def create_rule(
 
 @router.get("/rules", response_model=CategoryRuleListResponse)
 async def list_rules(
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryRuleListResponse:
     rules = await service.list_rules(user.id)
@@ -134,7 +132,7 @@ async def list_rules(
 @router.get("/rules/{rule_id}", response_model=CategoryRuleOut)
 async def get_rule(
     rule_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryRuleOut:
     rule = await service.get_rule(rule_id, user.id)
@@ -154,7 +152,7 @@ async def get_rule(
 async def update_rule(
     rule_id: UUID,
     data: CategoryRuleUpdate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryRuleOut:
     rule = await service.update_rule(
@@ -180,7 +178,7 @@ async def update_rule(
 @router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_rule(
     rule_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> None:
     await service.delete_rule(rule_id, user.id)
@@ -188,7 +186,7 @@ async def delete_rule(
 
 @router.post("/rules/apply", response_model=RulesApplyResponse)
 async def apply_rules(
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> RulesApplyResponse:
     categorized_count = await service.apply_rules(user.id)
@@ -201,7 +199,7 @@ async def apply_rules(
 @router.get("/{category_id}", response_model=CategoryOut)
 async def get_category(
     category_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryOut:
     category = await service.get_category(category_id, user.id)
@@ -220,7 +218,7 @@ async def get_category(
 async def update_category(
     category_id: UUID,
     data: CategoryUpdate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> CategoryOut:
     category = await service.update_category(
@@ -240,7 +238,7 @@ async def update_category(
 @router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_category(
     category_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: CategoryService = Depends(get_category_service),
 ) -> None:
     await service.delete_category(category_id, user.id)

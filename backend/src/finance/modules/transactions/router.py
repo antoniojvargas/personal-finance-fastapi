@@ -3,15 +3,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance.core.event_publisher import get_event_publisher
-from finance.core.events import EventPublisher, NoOpEventPublisher
+from finance.core.deps import CurrentUser, EventPublisherDep, SessionDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
-from finance.modules.auth.models import User
-from finance.modules.auth.router import get_current_user
 from finance.modules.transactions.schemas import (
     TransactionCreate,
     TransactionListResponse,
@@ -42,17 +37,9 @@ class TransferCreate(BaseModel):
     notes: str | None = None
 
 
-async def get_event_publisher_dep() -> EventPublisher:
-    """Dependency to get the event publisher."""
-    try:
-        return await get_event_publisher()
-    except Exception:
-        return NoOpEventPublisher()
-
-
 def get_transaction_service(
-    session: AsyncSession = Depends(get_session),
-    event_publisher: EventPublisher = Depends(get_event_publisher_dep),
+    session: SessionDep,
+    event_publisher: EventPublisherDep,
 ) -> TransactionService:
     from finance.modules.accounts.repository import AccountRepository
     from finance.modules.categories.repository import CategoryRepository
@@ -69,7 +56,7 @@ def get_transaction_service(
 @router.post("", response_model=TransactionOut, status_code=status.HTTP_201_CREATED)
 async def create_transaction(
     data: TransactionCreate,
-    user: User = Depends(get_current_user),
+    user: CurrentUser,
     service: TransactionService = Depends(get_transaction_service),
 ) -> TransactionOut:
     booked_on = date.fromisoformat(data.booked_on)
@@ -101,7 +88,7 @@ async def create_transaction(
 @router.post("/transfer", response_model=list[TransactionOut], status_code=status.HTTP_201_CREATED)
 async def create_transfer(
     data: TransferCreate,
-    user: User = Depends(get_current_user),
+    user: CurrentUser,
     service: TransactionService = Depends(get_transaction_service),
 ) -> list[TransactionOut]:
     booked_on = date.fromisoformat(data.booked_on)
@@ -137,6 +124,7 @@ async def create_transfer(
 
 @router.get("", response_model=TransactionListResponse)
 async def list_transactions(
+    user: CurrentUser,
     account_id: UUID | None = Query(None),
     category_id: UUID | None = Query(None),
     from_date: str | None = Query(None),
@@ -145,7 +133,6 @@ async def list_transactions(
     uncategorized: bool | None = Query(None),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    user: User = Depends(get_current_user),
     service: TransactionService = Depends(get_transaction_service),
 ) -> TransactionListResponse:
     from_date_obj = date.fromisoformat(from_date) if from_date else None
@@ -186,7 +173,7 @@ async def list_transactions(
 @router.get("/{txn_id}", response_model=TransactionOut)
 async def get_transaction(
     txn_id: UUID,
-    user: User = Depends(get_current_user),
+    user: CurrentUser,
     service: TransactionService = Depends(get_transaction_service),
 ) -> TransactionOut:
     txn = await service.get_transaction(txn_id, user.id)
@@ -210,7 +197,7 @@ async def get_transaction(
 async def update_transaction(
     txn_id: UUID,
     data: TransactionUpdate,
-    user: User = Depends(get_current_user),
+    user: CurrentUser,
     service: TransactionService = Depends(get_transaction_service),
 ) -> TransactionOut:
     booked_on = date.fromisoformat(data.booked_on) if data.booked_on else None
@@ -242,7 +229,7 @@ async def update_transaction(
 @router.delete("/{txn_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_transaction(
     txn_id: UUID,
-    user: User = Depends(get_current_user),
+    user: CurrentUser,
     service: TransactionService = Depends(get_transaction_service),
 ) -> None:
     await service.delete_transaction(txn_id, user.id)

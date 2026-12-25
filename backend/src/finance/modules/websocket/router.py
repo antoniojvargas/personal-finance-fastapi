@@ -10,14 +10,12 @@ from typing import Any
 import redis.asyncio as redis
 from fastapi import APIRouter, Cookie, Depends, WebSocket, WebSocketException, status
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect
 
 from finance.core.config import get_settings
+from finance.core.deps import RedisDep, SessionDep, SessionManagerDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.core.sessions import SessionManager, get_session_manager
-from finance.db.engine import get_session
 from finance.modules.auth.models import User
 
 logger = get_logger(__name__)
@@ -74,9 +72,9 @@ async def close_redis_client() -> None:
 
 async def get_websocket_user(
     websocket: WebSocket,
+    session_manager: SessionManagerDep,
+    db_session: SessionDep,
     session: str | None = Cookie(default=None, alias="session"),
-    session_manager: SessionManager = Depends(get_session_manager),
-    db_session: AsyncSession = Depends(get_session),
 ) -> User:
     """Authenticate user from session cookie during WebSocket handshake.
 
@@ -240,6 +238,7 @@ async def _ping_task(websocket: WebSocket, user_id: str) -> None:
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
+    redis_client: RedisDep,
     user: User = Depends(get_websocket_user),
 ) -> None:
     """WebSocket endpoint for real-time updates.
@@ -255,7 +254,6 @@ async def websocket_endpoint(
     logger.info("websocket_connected", user_id=str(user.id), client=client_host)
 
     # Subscribe to Redis channels
-    redis_client = await get_redis_client()
     pubsub = await _subscribe_channels(redis_client, str(user.id))
 
     try:
