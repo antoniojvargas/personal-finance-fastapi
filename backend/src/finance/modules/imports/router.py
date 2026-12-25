@@ -7,7 +7,7 @@ from uuid import UUID
 import aiofiles
 import chardet
 from arq import create_pool
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.config import get_settings
@@ -210,6 +210,7 @@ async def preview_import(
 
 @router.post("", response_model=ImportCreateResponse, status_code=status.HTTP_202_ACCEPTED)
 async def create_import(
+    request: Request,
     file: UploadFile = File(...),
     account_id: UUID = Form(...),
     mapping: str = Form(...),  # JSON string
@@ -251,12 +252,17 @@ async def create_import(
     user_id = str(user.id)
     file_path_str = str(file_path)
 
+    arq_pool = getattr(request.app.state, "arq_pool", None)
+
     async def _enqueue_import_job() -> None:
-        redis = await create_pool(get_redis_settings())
-        try:
-            await redis.enqueue_job("process_csv_import", job_id=job_id, _queue_name="finance")
-        finally:
-            await redis.close()
+        if arq_pool is not None:
+            await arq_pool.enqueue_job("process_csv_import", job_id=job_id, _queue_name="finance")
+        else:
+            redis = await create_pool(get_redis_settings())
+            try:
+                await redis.enqueue_job("process_csv_import", job_id=job_id, _queue_name="finance")
+            finally:
+                await redis.close()
         logger.info(
             "import_job_enqueued",
             job_id=job_id,
