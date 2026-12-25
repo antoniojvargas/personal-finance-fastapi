@@ -60,24 +60,28 @@ build-backend = "uv_build"
 target-version = "py312"
 line-length = 100
 
+[tool.ruff.lint]
 # Lint rules
 select = [
-    "E",   # pycodestyle errors
-    "F",   # pyflakes
-    "I",   # isort
-    "B",   # flake8-bugbear
-    "UP",  # pyupgrade
-    "S",   # flake8-bandit (security)
+    "E",     # pycodestyle errors
+    "F",     # pyflakes
+    "I",     # isort
+    "B",     # flake8-bugbear
+    "UP",    # pyupgrade
+    "S",     # flake8-bandit (security)
     "ASYNC", # flake8-async
-    "RUF", # ruff-specific rules
-    "ARG", # flake8-unused-arguments
-    "PTH", # flake8-use-pathlib
-    "ERA", # eradicate (commented code)
-    "PL",  # pylint
-    "TRY", # tryceratops
-    "TCH", # typecheck
-    "RET", # flake8-return
-    "LOG", # flake8-logging-format
+    "RUF",   # ruff-specific rules
+    "ARG",   # flake8-unused-arguments
+    "PTH",   # flake8-use-pathlib
+    "ERA",   # eradicate (commented code)
+    "PL",    # pylint
+    "SIM",   # flake8-simplify
+    "TRY",   # tryceratops
+    "PERF",  # perflint
+    "DTZ",   # flake8-datetimez
+    "TCH",   # typecheck
+    "RET",   # flake8-return
+    "LOG",   # flake8-logging-format
 ]
 ignore = [
     "S101",    # assert used (allowed in tests)
@@ -112,7 +116,7 @@ indent-style = "space"
 docstring-code-format = true
 docstring-code-line-length = 100
 
-[tool.ruff.isort]
+[tool.ruff.lint.isort]
 known-first-party = ["finance"]
 
 [tool.mypy]

@@ -77,8 +77,8 @@ def _get_docker_compose_urls() -> tuple[str | None, str | None]:
         import json
         import subprocess
 
-        result = subprocess.run(  # noqa: S603
-            ["docker", "compose", "-f", str(compose_file), "ps", "--format", "json"],  # noqa: S607
+        result = subprocess.run(  # noqa: S603 -- static docker compose command in test harness
+            ["docker", "compose", "-f", str(compose_file), "ps", "--format", "json"],  # noqa: S607 -- docker binary resolved from PATH
             capture_output=True,
             text=True,
             timeout=10,
@@ -100,7 +100,7 @@ def _get_docker_compose_urls() -> tuple[str | None, str | None]:
                 "postgresql+asyncpg://finance_test:test_password@localhost:5433/finance_test",
                 "redis://localhost:6380/0",
             )
-    except Exception:  # noqa: S110
+    except Exception:  # noqa: S110 -- fallback to testcontainers when compose is unavailable
         # Docker not available or compose not running; fall back to testcontainers
         pass
 
@@ -299,16 +299,15 @@ async def db_session(
     Each test gets a session with an active transaction.
     A SAVEPOINT is created, and rolled back after the test.
     """
-    async with session_factory() as session:
+    async with session_factory() as session, session.begin():
         # Start a transaction and create a savepoint
-        async with session.begin():
-            savepoint = await session.begin_nested()
-            try:
-                yield session
-            finally:
-                # Rollback to savepoint, preserving the outer transaction
-                await savepoint.rollback()
-                # The outer transaction will be rolled back when the context exits
+        savepoint = await session.begin_nested()
+        try:
+            yield session
+        finally:
+            # Rollback to savepoint, preserving the outer transaction
+            await savepoint.rollback()
+            # The outer transaction will be rolled back when the context exits
 
 
 @pytest.fixture
