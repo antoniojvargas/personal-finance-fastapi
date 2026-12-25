@@ -1,0 +1,54 @@
+{
+  "cashflow": {
+    "body": {
+      "months": [
+        {
+          "currency": "EUR",
+          "expense_minor": 12500,
+          "income_minor": 300000,
+          "month": "2025-01",
+          "net_minor": 287500
+        },
+        {
+          "currency": "EUR",
+          "expense_minor": 8000,
+          "income_minor": 0,
+          "month": "2025-02",
+          "net_minor": -8000
+        }
+      ]
+    },
+    "status": 200
+  },
+  "spending_by_category": {
+    "body": {
+      "items": [
+        {
+          "amount_minor": 20500,
+          "count": 2,
+          "group": "Groceries (EUR)"
+        }
+      ],
+      "total_minor": 20500
+    },
+    "status": 200
+  },
+  "spending_by_month": {
+    "body": {
+      "items": [
+        {
+          "amount_minor": 12500,
+          "count": 1,
+          "group": "2025-01 (EUR)"
+        },
+        {
+          "amount_minor": 8000,
+          "count": 1,
+          "group": "2025-02 (EUR)"
+        }
+      ],
+      "total_minor": 20500
+    },
+    "status": 200
+  }
+}

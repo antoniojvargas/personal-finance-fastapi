@@ -1,0 +1,37 @@
+{
+  "logout": {
+    "body": {
+      "message": "Logged out successfully"
+    },
+    "status": 200
+  },
+  "logout_all": {
+    "body": {
+      "message": "Logged out successfully"
+    },
+    "status": 200
+  },
+  "magic_link": {
+    "body": {
+      "message": "If the email exists, a magic link has been sent"
+    },
+    "status": 202
+  },
+  "me": {
+    "body": {
+      "base_currency": "EUR",
+      "created_at": "<ISO_DATETIME>",
+      "display_name": "<DISPLAY_NAME>",
+      "email": "<EMAIL>",
+      "id": "<UUID>",
+      "timezone": "Europe/Madrid"
+    },
+    "status": 200
+  },
+  "verify": {
+    "body": {
+      "message": "Login successful"
+    },
+    "status": 200
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "apply": {
+    "body": {
+      "categorized_count": 1,
+      "message": "Applied rules to 1 transaction(s)"
+    },
+    "status": 200
+  },
+  "create": {
+    "body": {
+      "category_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "match_type": "contains",
+      "pattern": "metro",
+      "priority": 10,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 201
+  },
+  "delete_status": 204,
+  "get": {
+    "body": {
+      "category_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "match_type": "contains",
+      "pattern": "metro",
+      "priority": 10,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  },
+  "list": {
+    "body": {
+      "rules": [
+        {
+          "category_id": "<UUID>",
+          "created_at": "<ISO_DATETIME>",
+          "id": "<UUID>",
+          "match_type": "contains",
+          "pattern": "metro",
+          "priority": 10,
+          "updated_at": "<ISO_DATETIME>",
+          "user_id": "<UUID>"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "update": {
+    "body": {
+      "category_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "match_type": "contains",
+      "pattern": "metro",
+      "priority": 20,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  }
+}

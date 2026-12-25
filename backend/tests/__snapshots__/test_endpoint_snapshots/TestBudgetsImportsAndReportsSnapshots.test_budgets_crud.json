@@ -1,0 +1,67 @@
+{
+  "create": {
+    "body": {
+      "category_id": "<UUID>",
+      "category_name": "",
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "limit_minor": 30000,
+      "month": "2025-01-01",
+      "remaining_minor": 30000,
+      "spent_minor": 0,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 201
+  },
+  "delete_status": 204,
+  "get": {
+    "body": {
+      "category_id": "<UUID>",
+      "category_name": "Dining",
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "limit_minor": 30000,
+      "month": "2025-01-01",
+      "remaining_minor": 30000,
+      "spent_minor": 0,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  },
+  "list": {
+    "body": {
+      "budgets": [
+        {
+          "category_id": "<UUID>",
+          "category_name": "Dining",
+          "created_at": "<ISO_DATETIME>",
+          "id": "<UUID>",
+          "limit_minor": 30000,
+          "month": "2025-01-01",
+          "remaining_minor": 22500,
+          "spent_minor": 7500,
+          "updated_at": "<ISO_DATETIME>",
+          "user_id": "<UUID>"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "update": {
+    "body": {
+      "category_id": "<UUID>",
+      "category_name": "Dining",
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "limit_minor": 35000,
+      "month": "2025-01-01",
+      "remaining_minor": 35000,
+      "spent_minor": 0,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  }
+}

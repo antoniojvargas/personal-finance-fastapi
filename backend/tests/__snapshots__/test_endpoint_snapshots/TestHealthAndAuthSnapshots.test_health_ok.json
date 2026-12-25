@@ -1,0 +1,21 @@
+{
+  "body": {
+    "dependencies": [
+      {
+        "error": null,
+        "latency_ms": "<LATENCY_MS>",
+        "name": "postgres",
+        "status": "healthy"
+      },
+      {
+        "error": null,
+        "latency_ms": "<LATENCY_MS>",
+        "name": "redis",
+        "status": "healthy"
+      }
+    ],
+    "status": "healthy",
+    "timestamp": "<TIMESTAMP>"
+  },
+  "status": 200
+}
