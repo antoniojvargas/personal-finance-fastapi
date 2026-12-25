@@ -1,6 +1,6 @@
 import time
 import uuid
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import MutableMapping
 from typing import Any
 
 from starlette.requests import Request
@@ -11,7 +11,6 @@ from finance.core.logging import get_logger, request_id_var
 logger = get_logger(__name__)
 
 # Type alias for ASGI send callable
-SendCallable = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 
 # Headers that should never be logged
 SENSITIVE_HEADERS = {

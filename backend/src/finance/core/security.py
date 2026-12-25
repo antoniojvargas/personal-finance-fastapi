@@ -1,8 +1,6 @@
 import hashlib
 import secrets
 
-from finance.core.config import get_settings
-
 
 def hash_token(token: str) -> str:
     """Return SHA-256 hex digest of a token."""
@@ -22,16 +20,3 @@ def generate_session_id() -> str:
 def hash_session_id(session_id: str) -> str:
     """Hash a session ID for storage in Redis."""
     return hashlib.sha256(session_id.encode()).hexdigest()
-
-
-class CSRFProtection:
-    """CSRF protection for state-changing operations (if needed in future)."""
-
-    def __init__(self) -> None:
-        self.settings = get_settings()
-
-    def generate_csrf_token(self) -> str:
-        return generate_token(32)
-
-    def verify_csrf_token(self, token: str, expected: str) -> bool:
-        return secrets.compare_digest(token, expected)

@@ -73,7 +73,6 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:?MAIL_FROM is required}
       FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
-      VITE_PROXY_TARGET: ${VITE_PROXY_TARGET:?VITE_PROXY_TARGET is required}
     volumes:
       - ./backend:/app
       # Exclude .venv and __pycache__ via anonymous volumes

@@ -80,11 +80,6 @@ class CategoryRepository:
         result = await self.session.execute(stmt)
         return result.rowcount > 0
 
-    async def get_default_categories(self, user_id: UUID) -> list[Category]:
-        """Get or create default categories for a new user."""
-        # This is a placeholder - in reality you'd check and create defaults
-        return await self.list_by_user(user_id)
-
     # CategoryRule methods
     async def create_rule(
         self, user_id: UUID, pattern: str, match_type: str, category_id: UUID, priority: int = 0

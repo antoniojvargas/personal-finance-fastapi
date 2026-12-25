@@ -1,5 +1,4 @@
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -66,21 +65,6 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     Services MUST NEVER call commit() or rollback() - this is handled by the
     dependency to ensure proper transaction boundaries at the HTTP layer.
     """
-    session_factory = get_session_factory()
-    async with session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
-
-
-@asynccontextmanager
-async def session_context() -> AsyncGenerator[AsyncSession, None]:
-    """Context manager for use outside of request scope (e.g., workers, scripts)."""
     session_factory = get_session_factory()
     async with session_factory() as session:
         try:

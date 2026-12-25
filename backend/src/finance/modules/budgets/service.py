@@ -48,9 +48,6 @@ class BudgetService:
             return ""
         return category.name
 
-    async def list_budgets(self, user_id: UUID, month: date):
-        return await self.repository.list_by_user_month(user_id, month)
-
     async def update_budget(self, budget_id: UUID, user_id: UUID, limit_minor: int):
         budget = await self.repository.update(budget_id, user_id, limit_minor)
         if not budget:

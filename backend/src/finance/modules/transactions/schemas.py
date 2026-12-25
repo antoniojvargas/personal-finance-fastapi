@@ -52,21 +52,3 @@ class TransactionListResponse(BaseModel):
 
     transactions: list[TransactionOut]
     next_cursor: str | None = None
-
-
-class CursorParams(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    cursor: str | None = None
-    limit: int = Field(default=50, ge=1, le=200)
-
-
-class TransactionFilter(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    account_id: UUID | None = None
-    category_id: UUID | None = None
-    from_date: str | None = None  # ISO date
-    to_date: str | None = None  # ISO date
-    q: str | None = None  # Search in description
-    uncategorized: bool | None = None

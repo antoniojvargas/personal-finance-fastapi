@@ -88,15 +88,3 @@ class IDTimestampMixin(UUIDMixin, TimestampMixin):
     """Combined mixin for id, created_at, updated_at."""
 
     pass
-
-
-# Optional: Base class with MappedAsDataclass for models that want dataclass behavior
-class DataClassBase(Base):
-    """Base class with MappedAsDataclass enabled for dataclass-like models."""
-
-    __abstract__ = True
-
-    # This enables dataclass-like behavior (auto __init__, __repr__, etc.)
-    # Models inheriting from this will have dataclass features
-    # Note: Requires SQLAlchemy 2.0+ and Python 3.10+
-    # Enable per-model by inheriting from DataClassBase instead of Base

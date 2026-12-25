@@ -1,14 +1,4 @@
-from uuid import UUID
-
 from pydantic import BaseModel, ConfigDict
-
-
-class ImportPreviewRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    file_path: str
-    encoding: str | None = None
-    delimiter: str | None = None
 
 
 class ImportPreviewResponse(BaseModel):
@@ -17,13 +7,6 @@ class ImportPreviewResponse(BaseModel):
     headers: list[str]
     rows: list[list[str]]
     suggested_mapping: dict[str, str]
-
-
-class ImportCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    account_id: UUID
-    mapping: dict[str, str | None]
 
 
 class ImportCreateResponse(BaseModel):
