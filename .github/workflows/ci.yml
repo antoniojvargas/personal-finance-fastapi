@@ -38,7 +38,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --frozen --no-default-groups --group lint
+        run: uv sync --frozen --no-default-groups --group lint --group test
 
       - name: Run ruff check
         working-directory: backend
