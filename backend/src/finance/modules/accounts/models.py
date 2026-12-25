@@ -8,13 +8,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from finance.db.base import Base, IDTimestampMixin
 
 
-class AccountType(str):
-    CHECKING = "checking"
-    SAVINGS = "savings"
-    CREDIT = "credit"
-    CASH = "cash"
-
-
 class Account(Base, IDTimestampMixin):
     __tablename__ = "accounts"
 

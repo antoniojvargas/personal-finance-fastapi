@@ -163,50 +163,6 @@ class SessionManager:
 
         return len(session_hashes)
 
-    async def get_session_info(self, session_id: str) -> dict[str, str] | None:
-        """Get session metadata without refreshing TTL (for debugging/admin)."""
-        session_hash = self.hash_session_id(session_id)
-        session_json = await self.redis.get(self._session_key(session_hash))
-
-        if session_json is None:
-            return None
-
-        try:
-            return json.loads(session_json)  # type: ignore[no-any-return]
-        except json.JSONDecodeError:
-            return None
-
-    async def list_user_sessions(self, user_id: UUID) -> list[dict[str, str]]:
-        """List all active sessions for a user with their metadata."""
-        key = self._user_sessions_key(user_id)
-        session_hashes: set[str] = await self.redis.smembers(key)  # type: ignore[misc]
-
-        sessions: list[dict[str, str]] = []
-        for session_hash in session_hashes:
-            session_json = await self.redis.get(self._session_key(session_hash))
-            if session_json:
-                try:
-                    data: dict[str, str] = json.loads(session_json)
-                    data["session_hash"] = session_hash
-                    sessions.append(data)
-                except json.JSONDecodeError:
-                    pass
-
-        return sessions
-
-    async def cleanup_expired(self) -> int:
-        """
-        Clean up expired sessions from user session sets.
-
-        Note: Redis automatically expires session keys, but the user_sessions
-        sets may contain stale hashes. This method scans and removes them.
-        """
-        # This is a maintenance operation - in production, consider running
-        # periodically via a background job rather than on every request
-        # We'd need SCAN to find all user_sessions:* keys
-        # For now, this is a placeholder for a proper cleanup job
-        return 0
-
     async def close(self) -> None:
         """Close the Redis connection."""
         if self._redis:

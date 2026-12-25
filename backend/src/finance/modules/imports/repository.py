@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.modules.imports.models import ImportJob, ImportStatus
@@ -30,32 +30,6 @@ class ImportRepository:
 
     async def get_by_id(self, job_id: UUID, user_id: UUID) -> ImportJob | None:
         stmt = select(ImportJob).where(ImportJob.id == job_id, ImportJob.user_id == user_id)
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
-
-    async def update_status(
-        self,
-        job_id: UUID,
-        status: str,
-        total: int | None = None,
-        processed: int | None = None,
-        inserted: int | None = None,
-        duplicates: int | None = None,
-        errors: dict | None = None,
-    ) -> ImportJob | None:
-        values = {"status": status}
-        if total is not None:
-            values["total"] = total
-        if processed is not None:
-            values["processed"] = processed
-        if inserted is not None:
-            values["inserted"] = inserted
-        if duplicates is not None:
-            values["duplicates"] = duplicates
-        if errors is not None:
-            values["errors"] = errors
-
-        stmt = update(ImportJob).where(ImportJob.id == job_id).values(**values).returning(ImportJob)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 

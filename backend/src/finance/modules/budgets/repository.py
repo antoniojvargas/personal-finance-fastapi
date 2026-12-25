@@ -29,12 +29,6 @@ class BudgetRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_by_user_month(self, user_id: UUID, month: date) -> list[Budget]:
-        stmt = select(Budget).where(Budget.user_id == user_id, Budget.month == month)
-        stmt = stmt.order_by(Budget.category_id)
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
-
     async def update(self, budget_id: UUID, user_id: UUID, limit_minor: int) -> Budget | None:
         stmt = (
             update(Budget)

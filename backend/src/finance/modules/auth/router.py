@@ -1,5 +1,3 @@
-from typing import Any
-
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,13 +31,6 @@ router = APIRouter(
     tags=["auth"],
     generate_unique_id_function=generate_unique_operation_id,
 )
-
-
-def get_settings_cached() -> Any:
-    """Lazy settings getter to avoid import-time validation."""
-    from finance.core.config import get_settings as _get_settings
-
-    return _get_settings()
 
 
 def get_auth_service(

@@ -79,8 +79,3 @@ class AuthService:
     async def logout_all(self, user_id: UUID) -> int:
         """Revoke all sessions for a user."""
         return await self.session_manager.revoke_all_user_sessions(user_id)
-
-    async def cleanup_expired(self) -> tuple[int, int]:
-        """Clean up expired login tokens (sessions auto-expire in Redis)."""
-        tokens = await self.repository.delete_expired_login_tokens()
-        return 0, tokens

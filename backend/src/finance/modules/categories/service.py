@@ -232,11 +232,6 @@ class CategoryService:
         ]
         return RuleEngine(rule_objects)
 
-    async def get_rule_engine_for_user(self, user_id: UUID) -> RuleEngine:
-        """Get a RuleEngine configured with all rules for a user."""
-        rules = await self.list_rules(user_id)
-        return self.build_rule_engine(rules)
-
     async def apply_rules(self, user_id: UUID) -> int:
         """
         Apply all user's rules to uncategorized transactions.

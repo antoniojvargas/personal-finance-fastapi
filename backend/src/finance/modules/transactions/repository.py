@@ -2,7 +2,7 @@ import base64
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.modules.transactions.models import Transaction
@@ -195,17 +195,3 @@ class TransactionRepository:
         stmt = delete(Transaction).where(Transaction.id == txn_id, Transaction.user_id == user_id)
         result = await self.session.execute(stmt)
         return result.rowcount > 0
-
-    async def get_by_import_hash(self, account_id: UUID, import_hash: str) -> Transaction | None:
-        stmt = select(Transaction).where(
-            Transaction.account_id == account_id, Transaction.import_hash == import_hash
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
-
-    async def count_uncategorized(self, user_id: UUID) -> int:
-        stmt = select(func.count(Transaction.id)).where(
-            Transaction.user_id == user_id, Transaction.category_id.is_(None)
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar() or 0

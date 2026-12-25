@@ -31,9 +31,6 @@ class AccountService:
         account, balance = result
         return account, balance or account.opening_balance_minor
 
-    async def list_accounts(self, user_id: UUID, include_archived: bool = False):
-        return await self.repository.list_by_user_with_balances(user_id, include_archived)
-
     async def list_accounts_paginated(
         self,
         user_id: UUID,
@@ -85,7 +82,3 @@ class AccountService:
         if not success:
             raise NotFound("Account not found")
         logger.info("account_deleted", account_id=str(account_id), user_id=str(user_id))
-
-    async def get_account_balance(self, account_id: UUID, user_id: UUID) -> int:
-        account = await self.get_account(account_id, user_id)
-        return account[1]  # balance from get_account

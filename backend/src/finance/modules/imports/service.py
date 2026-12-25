@@ -41,17 +41,3 @@ class ImportService:
 
     async def list_import_jobs(self, user_id: UUID, status: str | None = None):
         return await self.repository.list_by_user(user_id, status)
-
-    async def update_job_progress(
-        self,
-        job_id: UUID,
-        status: str,
-        total: int | None = None,
-        processed: int | None = None,
-        inserted: int | None = None,
-        duplicates: int | None = None,
-        errors: dict | None = None,
-    ):
-        return await self.repository.update_status(
-            job_id, status, total, processed, inserted, duplicates, errors
-        )

@@ -163,10 +163,6 @@ class InMemoryMailer:
         """Clear captured emails."""
         self.sent_emails.clear()
 
-    def get_last_email(self) -> SentEmail | None:
-        """Get the last sent email."""
-        return self.sent_emails[-1] if self.sent_emails else None
-
     def get_emails_for(self, to: str) -> list[SentEmail]:
         """Get all emails sent to a specific address."""
         return [e for e in self.sent_emails if e.to == to]

@@ -59,16 +59,4 @@ class TransferListResponse(BaseModel):
     next_cursor: str | None = None
 
 
-class TransferFilter(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    account_id: UUID | None = None
-    category_id: UUID | None = None
-    from_date: str | None = None
-    to_date: str | None = None
-    q: str | None = None
-    cursor: str | None = None
-    limit: int = Field(default=50, ge=1, le=200)
-
-
 TransferOut.model_rebuild()

@@ -1,15 +1,4 @@
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class SpendingReportRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    from_date: str
-    to_date: str
-    group_by: Literal["category", "month"] = "category"
-    currency: str | None = None
+from pydantic import BaseModel, ConfigDict
 
 
 class SpendingReportItem(BaseModel):
@@ -25,13 +14,6 @@ class SpendingReportResponse(BaseModel):
 
     items: list[SpendingReportItem]
     total_minor: int
-
-
-class CashflowReportRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    months: int = Field(default=12, ge=1, le=60)
-    currency: str | None = None
 
 
 class CashflowMonth(BaseModel):
