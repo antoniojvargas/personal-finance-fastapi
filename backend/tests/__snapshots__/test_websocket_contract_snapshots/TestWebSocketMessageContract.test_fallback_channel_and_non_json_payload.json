@@ -1,0 +1,14 @@
+{
+  "non_json_raw_fallback": {
+    "payload": {
+      "raw": "not-valid-json"
+    },
+    "type": "ledger_update"
+  },
+  "notification_fallback": {
+    "payload": {
+      "info": "hello"
+    },
+    "type": "notification"
+  }
+}
