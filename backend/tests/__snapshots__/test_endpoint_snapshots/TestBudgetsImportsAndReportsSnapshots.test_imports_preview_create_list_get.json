@@ -1,0 +1,82 @@
+{
+  "create": {
+    "body": {
+      "import_id": "<UUID>",
+      "status": "pending"
+    },
+    "status": 202
+  },
+  "get": {
+    "body": {
+      "account_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "duplicates": 0,
+      "errors": {},
+      "file_path": "<IMPORT_FILE_PATH>",
+      "id": "<UUID>",
+      "inserted": 0,
+      "mapping": {
+        "amount": "Amount",
+        "date": "Date",
+        "description": "Description"
+      },
+      "processed": 0,
+      "status": "pending",
+      "total": 0,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  },
+  "list": {
+    "body": [
+      {
+        "account_id": "<UUID>",
+        "created_at": "<ISO_DATETIME>",
+        "duplicates": 0,
+        "errors": {},
+        "file_path": "<IMPORT_FILE_PATH>",
+        "id": "<UUID>",
+        "inserted": 0,
+        "mapping": {
+          "amount": "Amount",
+          "date": "Date",
+          "description": "Description"
+        },
+        "processed": 0,
+        "status": "pending",
+        "total": 0,
+        "updated_at": "<ISO_DATETIME>",
+        "user_id": "<UUID>"
+      }
+    ],
+    "status": 200
+  },
+  "preview": {
+    "body": {
+      "headers": [
+        "Date",
+        "Description",
+        "Amount"
+      ],
+      "rows": [
+        [
+          "2025-01-02",
+          "Coffee",
+          "-3.50"
+        ],
+        [
+          "2025-01-03",
+          "Salary",
+          "2500.00"
+        ]
+      ],
+      "suggested_mapping": {
+        "amount": "Amount",
+        "date": "Date",
+        "description": "Description"
+      }
+    },
+    "status": 200
+  }
+}

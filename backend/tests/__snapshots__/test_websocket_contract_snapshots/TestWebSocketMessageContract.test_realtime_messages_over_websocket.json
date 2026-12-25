@@ -1,0 +1,62 @@
+{
+  "import_progress": {
+    "payload": {
+      "duplicates": 0,
+      "errors_count": 0,
+      "inserted": 2,
+      "job_id": "<UUID>",
+      "processed": 2,
+      "status": "done",
+      "total": 2
+    },
+    "type": "import_progress"
+  },
+  "ledger_created": {
+    "payload": {
+      "account_id": "<UUID>",
+      "amount_major": "-25",
+      "amount_minor": -2500,
+      "booked_on": "2025-01-15",
+      "category_id": null,
+      "currency": "EUR",
+      "description": "Coffee shop",
+      "notes": null,
+      "transaction_id": "<UUID>",
+      "type": "transaction.created",
+      "user_id": "<UUID>"
+    },
+    "type": "ledger_update"
+  },
+  "ledger_deleted": {
+    "payload": {
+      "account_id": "<UUID>",
+      "amount_major": "-27.5",
+      "amount_minor": -2750,
+      "booked_on": "2025-01-15",
+      "category_id": null,
+      "currency": "EUR",
+      "description": "Coffee shop",
+      "notes": null,
+      "transaction_id": "<UUID>",
+      "type": "transaction.deleted",
+      "user_id": "<UUID>"
+    },
+    "type": "ledger_update"
+  },
+  "ledger_updated": {
+    "payload": {
+      "account_id": "<UUID>",
+      "amount_major": "-27.5",
+      "amount_minor": -2750,
+      "booked_on": "2025-01-15",
+      "category_id": null,
+      "currency": "EUR",
+      "description": "Coffee shop",
+      "notes": null,
+      "transaction_id": "<UUID>",
+      "type": "transaction.updated",
+      "user_id": "<UUID>"
+    },
+    "type": "ledger_update"
+  }
+}

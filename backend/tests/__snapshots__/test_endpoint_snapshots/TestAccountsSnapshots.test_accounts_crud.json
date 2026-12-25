@@ -1,0 +1,69 @@
+{
+  "archive_status": 204,
+  "create": {
+    "body": {
+      "archived_at": null,
+      "created_at": "<ISO_DATETIME>",
+      "currency": "EUR",
+      "current_balance_minor": 100000,
+      "id": "<UUID>",
+      "name": "Checking",
+      "opening_balance_minor": 100000,
+      "type": "checking",
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 201
+  },
+  "delete_status": 204,
+  "get": {
+    "body": {
+      "archived_at": null,
+      "created_at": "<ISO_DATETIME>",
+      "currency": "EUR",
+      "current_balance_minor": 100000,
+      "id": "<UUID>",
+      "name": "Checking",
+      "opening_balance_minor": 100000,
+      "type": "checking",
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  },
+  "list": {
+    "body": {
+      "accounts": [
+        {
+          "archived_at": null,
+          "created_at": "<ISO_DATETIME>",
+          "currency": "EUR",
+          "current_balance_minor": 100000,
+          "id": "<UUID>",
+          "name": "Checking",
+          "opening_balance_minor": 100000,
+          "type": "checking",
+          "updated_at": "<ISO_DATETIME>",
+          "user_id": "<UUID>"
+        }
+      ],
+      "next_cursor": null
+    },
+    "status": 200
+  },
+  "update": {
+    "body": {
+      "archived_at": null,
+      "created_at": "<ISO_DATETIME>",
+      "currency": "EUR",
+      "current_balance_minor": 120000,
+      "id": "<UUID>",
+      "name": "Main Checking",
+      "opening_balance_minor": 120000,
+      "type": "checking",
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  }
+}

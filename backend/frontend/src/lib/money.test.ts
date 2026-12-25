@@ -321,6 +321,57 @@ describe('money utilities', () => {
     });
   });
 
+  describe('error and validation contract', () => {
+    it('rejects invalid currency lengths', () => {
+      expect(() => getDecimals('EU')).toThrow('Currency must be 3-letter ISO 4217 code, got EU');
+      expect(() => createMoney(100, 'EURO')).toThrow(
+        'Currency must be 3-letter ISO 4217 code, got EURO'
+      );
+    });
+
+    it('rejects empty, missing-currency, mismatched, and invalid parseMoney inputs', () => {
+      expect(() => parseMoney('   ', 'EUR')).toThrow('Empty money string');
+      expect(() => parseMoney('12.34')).toThrow('Currency must be provided when not in string');
+      expect(() => parseMoney('12.34 USD', 'EUR', 'en-US')).toThrow(
+        'Currency mismatch: USD != EUR'
+      );
+      expect(() => parseMoney('12.34', 'EUR', 'fr-FR')).toThrow('Invalid amount format: 12.34');
+      expect(() => parseMoney('abc', 'EUR', 'en-US')).toThrow('Invalid money format: abc');
+    });
+
+    it('treats dot as grouping separator in es-ES', () => {
+      expect(parseMoney('12.34', 'EUR', 'es-ES')).toEqual({
+        amountMinor: 123400,
+        currency: 'EUR',
+      });
+    });
+
+    it('rejects non-integer amounts, factors, divisors, and division by zero', () => {
+      expect(() => createMoney(1.5, 'EUR')).toThrow('amountMinor must be integer, got 1.5');
+      expect(() => multiplyMoney(createMoney(100, 'EUR'), 1.5)).toThrow(
+        'factor must be integer, got 1.5'
+      );
+      expect(() => divideMoney(createMoney(100, 'EUR'), 2.5)).toThrow(
+        'divisor must be integer, got 2.5'
+      );
+      expect(() => divideMoney(createMoney(100, 'EUR'), 0)).toThrow('Cannot divide Money by zero');
+    });
+
+    it('rejects cross-currency addMoney and subtractMoney', () => {
+      expect(() => addMoney(createMoney(100, 'EUR'), createMoney(100, 'USD'))).toThrow(
+        'Cannot add Money with different currencies: EUR + USD'
+      );
+      expect(() => subtractMoney(createMoney(100, 'EUR'), createMoney(100, 'USD'))).toThrow(
+        'Cannot subtract Money with different currencies: EUR - USD'
+      );
+    });
+
+    it('returns absolute value for negative and positive Money', () => {
+      expect(absMoney(createMoney(-250, 'EUR'))).toEqual({ amountMinor: 250, currency: 'EUR' });
+      expect(absMoney(createMoney(250, 'EUR'))).toEqual({ amountMinor: 250, currency: 'EUR' });
+    });
+  });
+
   describe('arithmetic properties', () => {
     const currencies = ['USD', 'EUR', 'JPY', 'KWD', 'GBP'] as const;
 

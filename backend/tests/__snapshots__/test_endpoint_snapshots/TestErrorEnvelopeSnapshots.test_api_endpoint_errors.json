@@ -1,0 +1,81 @@
+{
+  "conflict": {
+    "body": {
+      "error": {
+        "code": "CONFLICT",
+        "details": [],
+        "message": "Account has transactions and cannot be deleted, only archived"
+      }
+    },
+    "status": 409
+  },
+  "not_found": {
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "details": [],
+        "message": "Account not found"
+      }
+    },
+    "status": 404
+  },
+  "rate_limited": {
+    "body": {
+      "error": {
+        "code": "RATE_LIMITED",
+        "details": [],
+        "message": "Too many requests. Limit: 1 per 3600s"
+      }
+    },
+    "status": 429
+  },
+  "unauthorized_invalid_token": {
+    "body": {
+      "error": {
+        "code": "UNAUTHORIZED",
+        "details": [],
+        "message": "Invalid or expired magic link"
+      }
+    },
+    "status": 401
+  },
+  "unauthorized_missing_session": {
+    "body": {
+      "error": {
+        "code": "UNAUTHORIZED",
+        "details": [],
+        "message": "Not authenticated"
+      }
+    },
+    "status": 401
+  },
+  "validation_app": {
+    "body": {
+      "error": {
+        "code": "VALIDATION_ERROR",
+        "details": [],
+        "message": "Empty file"
+      }
+    },
+    "status": 422
+  },
+  "validation_request": {
+    "body": {
+      "error": {
+        "code": "VALIDATION_ERROR",
+        "details": [
+          {
+            "field": "body.type",
+            "issue": "String should match pattern '^(checking|savings|credit|cash)$'"
+          },
+          {
+            "field": "body.unexpected",
+            "issue": "Extra inputs are not permitted"
+          }
+        ],
+        "message": "Validation error"
+      }
+    },
+    "status": 422
+  }
+}

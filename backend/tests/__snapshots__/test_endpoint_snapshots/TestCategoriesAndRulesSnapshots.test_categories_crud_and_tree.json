@@ -1,0 +1,77 @@
+{
+  "create_child": {
+    "body": {
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "kind": "expense",
+      "name": "Groceries",
+      "parent_id": "<UUID>",
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 201
+  },
+  "create_parent": {
+    "body": {
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "kind": "expense",
+      "name": "Food",
+      "parent_id": null,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 201
+  },
+  "delete_status": 204,
+  "get": {
+    "body": {
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "kind": "expense",
+      "name": "Food",
+      "parent_id": null,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  },
+  "list_tree": {
+    "body": [
+      {
+        "children": [
+          {
+            "children": [],
+            "created_at": "<ISO_DATETIME>",
+            "id": "<UUID>",
+            "kind": "expense",
+            "name": "Groceries",
+            "parent_id": "<UUID>",
+            "updated_at": "<ISO_DATETIME>",
+            "user_id": "<UUID>"
+          }
+        ],
+        "created_at": "<ISO_DATETIME>",
+        "id": "<UUID>",
+        "kind": "expense",
+        "name": "Food",
+        "parent_id": null,
+        "updated_at": "<ISO_DATETIME>",
+        "user_id": "<UUID>"
+      }
+    ],
+    "status": 200
+  },
+  "update": {
+    "body": {
+      "created_at": "<ISO_DATETIME>",
+      "id": "<UUID>",
+      "kind": "expense",
+      "name": "Supermarkets",
+      "parent_id": "<UUID>",
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "create": {
+    "body": {
+      "booked_on": "2025-01-25",
+      "category_id": null,
+      "created_at": "<ISO_DATETIME>",
+      "description": "Reserve transfer",
+      "from_transaction": {
+        "account_currency": "EUR",
+        "account_id": "<UUID>",
+        "account_name": "Checking",
+        "amount_minor": -50000,
+        "booked_on": "2025-01-25",
+        "id": "<UUID>"
+      },
+      "notes": "Emergency fund",
+      "to_transaction": {
+        "account_currency": "EUR",
+        "account_id": "<UUID>",
+        "account_name": "Savings",
+        "amount_minor": 50000,
+        "booked_on": "2025-01-25",
+        "id": "<UUID>"
+      },
+      "transfer_id": "<UUID>",
+      "updated_at": "<ISO_DATETIME>"
+    },
+    "status": 201
+  },
+  "delete_status": 204,
+  "get": {
+    "body": {
+      "booked_on": "2025-01-25",
+      "category_id": null,
+      "created_at": "<ISO_DATETIME>",
+      "description": "Reserve transfer",
+      "from_transaction": {
+        "account_currency": "EUR",
+        "account_id": "<UUID>",
+        "account_name": "Checking",
+        "amount_minor": -50000,
+        "booked_on": "2025-01-25",
+        "id": "<UUID>"
+      },
+      "notes": "Emergency fund",
+      "to_transaction": {
+        "account_currency": "EUR",
+        "account_id": "<UUID>",
+        "account_name": "Savings",
+        "amount_minor": 50000,
+        "booked_on": "2025-01-25",
+        "id": "<UUID>"
+      },
+      "transfer_id": "<UUID>",
+      "updated_at": "<ISO_DATETIME>"
+    },
+    "status": 200
+  },
+  "list": {
+    "body": {
+      "next_cursor": null,
+      "transfers": [
+        {
+          "booked_on": "2025-01-25",
+          "category_id": null,
+          "created_at": "<ISO_DATETIME>",
+          "description": "Reserve transfer",
+          "from_transaction": {
+            "account_currency": "EUR",
+            "account_id": "<UUID>",
+            "account_name": "Checking",
+            "amount_minor": -50000,
+            "booked_on": "2025-01-25",
+            "id": "<UUID>"
+          },
+          "notes": "Emergency fund",
+          "to_transaction": {
+            "account_currency": "EUR",
+            "account_id": "<UUID>",
+            "account_name": "Savings",
+            "amount_minor": 50000,
+            "booked_on": "2025-01-25",
+            "id": "<UUID>"
+          },
+          "transfer_id": "<UUID>",
+          "updated_at": "<ISO_DATETIME>"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "update": {
+    "body": {
+      "booked_on": "2025-01-25",
+      "category_id": null,
+      "created_at": "<ISO_DATETIME>",
+      "description": "Updated reserve transfer",
+      "from_transaction": {
+        "account_currency": "EUR",
+        "account_id": "<UUID>",
+        "account_name": "Checking",
+        "amount_minor": -50000,
+        "booked_on": "2025-01-25",
+        "id": "<UUID>"
+      },
+      "notes": "Updated note",
+      "to_transaction": {
+        "account_currency": "EUR",
+        "account_id": "<UUID>",
+        "account_name": "Savings",
+        "amount_minor": 50000,
+        "booked_on": "2025-01-25",
+        "id": "<UUID>"
+      },
+      "transfer_id": "<UUID>",
+      "updated_at": "<ISO_DATETIME>"
+    },
+    "status": 200
+  }
+}

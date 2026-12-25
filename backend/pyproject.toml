@@ -37,6 +37,7 @@ test = [
     "testcontainers>=4.8.0",
     "hypothesis>=6.98.0",
     "polyfactory>=3.0.0",
+    "syrupy>=7.0.4",
 ]
 lint = [
     "ruff>=0.6.0",

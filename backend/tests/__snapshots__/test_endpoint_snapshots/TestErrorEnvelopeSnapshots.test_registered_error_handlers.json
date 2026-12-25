@@ -1,0 +1,47 @@
+{
+  "forbidden": {
+    "body": {
+      "error": {
+        "code": "FORBIDDEN",
+        "details": [],
+        "message": "Access denied"
+      }
+    },
+    "status": 403
+  },
+  "internal_error": {
+    "body": {
+      "error": {
+        "code": "INTERNAL_ERROR",
+        "details": [],
+        "message": "Database unavailable"
+      }
+    },
+    "status": 500
+  },
+  "pydantic_validation": {
+    "body": {
+      "error": {
+        "code": "VALIDATION_ERROR",
+        "details": [
+          {
+            "field": "amount",
+            "issue": "Input should be a valid integer, unable to parse string as an integer"
+          }
+        ],
+        "message": "Validation error"
+      }
+    },
+    "status": 422
+  },
+  "unhandled_error": {
+    "body": {
+      "error": {
+        "code": "INTERNAL_ERROR",
+        "details": [],
+        "message": "Internal server error"
+      }
+    },
+    "status": 500
+  }
+}

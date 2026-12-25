@@ -1,0 +1,109 @@
+{
+  "create": {
+    "body": {
+      "account_id": "<UUID>",
+      "amount_minor": -4599,
+      "booked_on": "2025-01-15",
+      "category_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "description": "Supermarket",
+      "id": "<UUID>",
+      "import_hash": null,
+      "notes": "Weekly shop",
+      "transfer_id": null,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 201
+  },
+  "delete_status": 204,
+  "get": {
+    "body": {
+      "account_id": "<UUID>",
+      "amount_minor": -4599,
+      "booked_on": "2025-01-15",
+      "category_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "description": "Supermarket",
+      "id": "<UUID>",
+      "import_hash": null,
+      "notes": "Weekly shop",
+      "transfer_id": null,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  },
+  "legacy_transfer": {
+    "body": [
+      {
+        "account_id": "<UUID>",
+        "amount_minor": -25000,
+        "booked_on": "2025-01-20",
+        "category_id": null,
+        "created_at": "<ISO_DATETIME>",
+        "description": "Monthly savings",
+        "id": "<UUID>",
+        "import_hash": null,
+        "notes": null,
+        "transfer_id": "<UUID>",
+        "updated_at": "<ISO_DATETIME>",
+        "user_id": "<UUID>"
+      },
+      {
+        "account_id": "<UUID>",
+        "amount_minor": 25000,
+        "booked_on": "2025-01-20",
+        "category_id": null,
+        "created_at": "<ISO_DATETIME>",
+        "description": "Monthly savings",
+        "id": "<UUID>",
+        "import_hash": null,
+        "notes": null,
+        "transfer_id": "<UUID>",
+        "updated_at": "<ISO_DATETIME>",
+        "user_id": "<UUID>"
+      }
+    ],
+    "status": 201
+  },
+  "list": {
+    "body": {
+      "next_cursor": null,
+      "transactions": [
+        {
+          "account_id": "<UUID>",
+          "amount_minor": -4599,
+          "booked_on": "2025-01-15",
+          "category_id": "<UUID>",
+          "created_at": "<ISO_DATETIME>",
+          "description": "Supermarket",
+          "id": "<UUID>",
+          "import_hash": null,
+          "notes": "Weekly shop",
+          "transfer_id": null,
+          "updated_at": "<ISO_DATETIME>",
+          "user_id": "<UUID>"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "update": {
+    "body": {
+      "account_id": "<UUID>",
+      "amount_minor": -4999,
+      "booked_on": "2025-01-15",
+      "category_id": "<UUID>",
+      "created_at": "<ISO_DATETIME>",
+      "description": "Supermarket",
+      "id": "<UUID>",
+      "import_hash": null,
+      "notes": "Updated shop",
+      "transfer_id": null,
+      "updated_at": "<ISO_DATETIME>",
+      "user_id": "<UUID>"
+    },
+    "status": 200
+  }
+}

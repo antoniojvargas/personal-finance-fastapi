@@ -1,0 +1,40 @@
+{
+  "existing_email": {
+    "body": {
+      "message": "If the email exists, a magic link has been sent"
+    },
+    "content_type": "application/json",
+    "header_names": [
+      "content-length",
+      "content-security-policy",
+      "content-type",
+      "permissions-policy",
+      "referrer-policy",
+      "vary",
+      "x-content-type-options",
+      "x-frame-options",
+      "x-request-id",
+      "x-xss-protection"
+    ],
+    "status": 202
+  },
+  "new_email": {
+    "body": {
+      "message": "If the email exists, a magic link has been sent"
+    },
+    "content_type": "application/json",
+    "header_names": [
+      "content-length",
+      "content-security-policy",
+      "content-type",
+      "permissions-policy",
+      "referrer-policy",
+      "vary",
+      "x-content-type-options",
+      "x-frame-options",
+      "x-request-id",
+      "x-xss-protection"
+    ],
+    "status": 202
+  }
+}
