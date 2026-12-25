@@ -295,4 +295,80 @@ describe('useRealtime', () => {
 
     expect(onReconnect).toHaveBeenCalledTimes(1);
   });
+
+  it('does not open a WebSocket when enabled is false and reports idle status', () => {
+    function DisabledHarness() {
+      const { status, lastMessage } = useRealtime({ enabled: false });
+      return (
+        <div>
+          <span data-testid="status">{status}</span>
+          <span data-testid="last">{lastMessage?.type ?? 'none'}</span>
+        </div>
+      );
+    }
+
+    const rendered = mount(<DisabledHarness />);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(rendered.container.querySelector('[data-testid="status"]')?.textContent).toBe('idle');
+    expect(rendered.container.querySelector('[data-testid="last"]')?.textContent).toBe('none');
+  });
+
+  it('ignores non-string frames, unknown message types, and non-object payloads', () => {
+    const onMessage = vi.fn();
+    mount(<RealtimeConsumer onMessage={onMessage} />);
+
+    act(() => {
+      MockWebSocket.instances[0].open();
+      MockWebSocket.instances[0].onmessage?.call(
+        MockWebSocket.instances[0] as unknown as WebSocket,
+        new MessageEvent('message', { data: new Uint8Array([1, 2, 3]) })
+      );
+      MockWebSocket.instances[0].emitMessage({ type: 'unknown_type', payload: {} });
+      MockWebSocket.instances[0].emitMessage({ type: 'ledger_update', payload: 'not-an-object' });
+      MockWebSocket.instances[0].emitMessage({ type: 'ledger_update', payload: null });
+    });
+
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it('accepts every supported envelope type and updates callback without reconnecting', () => {
+    const callsA: string[] = [];
+    const callsB: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    mounted.push({ root, container });
+
+    act(() => {
+      root.render(<RealtimeConsumer onMessage={msg => callsA.push(msg.type)} />);
+    });
+    act(() => {
+      MockWebSocket.instances[0].open();
+    });
+
+    // Re-render with a new callback reference: must not open a second WebSocket
+    act(() => {
+      root.render(<RealtimeConsumer onMessage={msg => callsB.push(msg.type)} />);
+    });
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    const types = [
+      'import_progress',
+      'ledger_update',
+      'transaction.created',
+      'transaction.updated',
+      'transaction.deleted',
+      'notification',
+    ] as const;
+
+    for (const type of types) {
+      act(() => {
+        MockWebSocket.instances[0].emitMessage({ type, payload: {} });
+      });
+      expect(container.querySelector('[data-testid="last"]')?.textContent).toBe(type);
+    }
+
+    expect(callsA).toEqual([]);
+    expect(callsB).toEqual(types);
+  });
 });
