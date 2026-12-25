@@ -257,3 +257,58 @@ def test_core_deps_resolve_from_app_state_and_fallback() -> None:
     app.state.arq_pool = None
     assert get_redis_dep(conn, fake_session_manager) is fake_fallback_redis
     assert get_arq_pool_dep(conn) is None
+
+
+async def test_401_and_429_include_request_id_and_security_headers() -> None:
+    """Middleware ordering ensures 401 and 429 error responses get X-Request-Id and security headers."""
+    from finance.core.app_factory import create_app
+    from finance.core.errors import Unauthorized
+    from finance.core.ratelimit import RateLimitExceeded
+
+    settings = _make_settings(app_env="production", frontend_url="https://app.example.com")
+    app = create_app(settings)
+
+    @app.get("/api/_test-401")
+    async def _raise_401() -> None:
+        raise Unauthorized("Not authenticated")
+
+    @app.get("/api/_test-429")
+    async def _raise_429() -> None:
+        raise RateLimitExceeded(limit=5, window_seconds=3600, retry_after=120)
+
+    expected_security_headers = {
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY",
+        "x-xss-protection": "1; mode=block",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "geolocation=(), microphone=(), camera=()",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+    }
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp_401 = await client.get(
+            "/api/_test-401",
+            headers={"Origin": "https://app.example.com"},
+        )
+        assert resp_401.status_code == 401
+        assert resp_401.json()["error"]["code"] == "UNAUTHORIZED"
+        assert resp_401.headers.get("x-request-id")
+        assert resp_401.headers.get("content-security-policy")
+        for header, value in expected_security_headers.items():
+            assert resp_401.headers.get(header) == value
+
+        resp_429 = await client.get(
+            "/api/_test-429",
+            headers={
+                "Origin": "https://app.example.com",
+                "X-Request-ID": "req-429-check",
+            },
+        )
+        assert resp_429.status_code == 429
+        assert resp_429.json()["error"]["code"] == "RATE_LIMITED"
+        assert resp_429.headers.get("retry-after") == "120"
+        assert resp_429.headers.get("x-request-id") == "req-429-check"
+        assert resp_429.headers.get("content-security-policy")
+        for header, value in expected_security_headers.items():
+            assert resp_429.headers.get(header) == value
