@@ -2,12 +2,10 @@ from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.deps import CurrentUser, SessionDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
-from finance.modules.auth.router import get_current_user
 from finance.modules.budgets.schemas import (
     BudgetCreate,
     BudgetListResponse,
@@ -25,7 +23,7 @@ router = APIRouter(
 )
 
 
-def get_budget_service(session: AsyncSession = Depends(get_session)) -> BudgetService:
+def get_budget_service(session: SessionDep) -> BudgetService:
     from finance.modules.budgets.repository import BudgetRepository
     from finance.modules.categories.repository import CategoryRepository
 
@@ -35,7 +33,7 @@ def get_budget_service(session: AsyncSession = Depends(get_session)) -> BudgetSe
 @router.post("", response_model=BudgetOut, status_code=status.HTTP_201_CREATED)
 async def create_budget(
     data: BudgetCreate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: BudgetService = Depends(get_budget_service),
 ) -> BudgetOut:
     month = date.fromisoformat(data.month + "-01")
@@ -56,8 +54,8 @@ async def create_budget(
 
 @router.get("", response_model=BudgetListResponse)
 async def list_budgets(
+    user: CurrentUser,
     month: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
-    user=Depends(get_current_user),
     service: BudgetService = Depends(get_budget_service),
 ) -> BudgetListResponse:
     """
@@ -96,7 +94,7 @@ async def list_budgets(
 @router.get("/{budget_id}", response_model=BudgetOut)
 async def get_budget(
     budget_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: BudgetService = Depends(get_budget_service),
 ) -> BudgetOut:
     budget = await service.get_budget(budget_id, user.id)
@@ -123,7 +121,7 @@ async def get_budget(
 async def update_budget(
     budget_id: UUID,
     data: BudgetUpdate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: BudgetService = Depends(get_budget_service),
 ) -> BudgetOut:
     if data.limit_minor is None:
@@ -148,7 +146,7 @@ async def update_budget(
 @router.delete("/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_budget(
     budget_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: BudgetService = Depends(get_budget_service),
 ) -> None:
     await service.delete_budget(budget_id, user.id)

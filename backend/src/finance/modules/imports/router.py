@@ -7,17 +7,13 @@ from uuid import UUID
 import aiofiles
 import chardet
 from arq import create_pool
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 
-from finance.core.config import get_settings
+from finance.core.deps import ArqPoolDep, CurrentUser, SessionDep, SettingsDep
 from finance.core.errors import ValidationError
 from finance.core.events import enqueue_after_commit
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
-from finance.modules.auth.models import User
-from finance.modules.auth.router import get_current_user
 from finance.modules.imports.schemas import (
     ImportCreateResponse,
     ImportPreviewResponse,
@@ -35,7 +31,7 @@ router = APIRouter(
 )
 
 
-def get_import_service(session: AsyncSession = Depends(get_session)) -> ImportService:
+def get_import_service(session: SessionDep) -> ImportService:
     from finance.modules.accounts.repository import AccountRepository
     from finance.modules.imports.repository import ImportRepository
 
@@ -175,11 +171,10 @@ async def _parse_csv_preview(content: bytes) -> tuple[list[str], list[list[str]]
 
 @router.post("/preview", response_model=ImportPreviewResponse, status_code=status.HTTP_200_OK)
 async def preview_import(
+    user: CurrentUser,
+    settings: SettingsDep,
     file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
 ) -> ImportPreviewResponse:
-    settings = get_settings()
-
     # Validate file size
     content = await file.read()
     if len(content) > settings.import_max_file_size_mb * 1024 * 1024:
@@ -210,15 +205,14 @@ async def preview_import(
 
 @router.post("", response_model=ImportCreateResponse, status_code=status.HTTP_202_ACCEPTED)
 async def create_import(
-    request: Request,
+    user: CurrentUser,
+    settings: SettingsDep,
+    arq_pool: ArqPoolDep,
     file: UploadFile = File(...),
     account_id: UUID = Form(...),
     mapping: str = Form(...),  # JSON string
-    user: User = Depends(get_current_user),
     service: ImportService = Depends(get_import_service),
 ) -> ImportCreateResponse:
-    settings = get_settings()
-
     # Validate file size
     content = await file.read()
     if len(content) > settings.import_max_file_size_mb * 1024 * 1024:
@@ -251,8 +245,6 @@ async def create_import(
     job_id = str(job.id)
     user_id = str(user.id)
     file_path_str = str(file_path)
-
-    arq_pool = getattr(request.app.state, "arq_pool", None)
 
     async def _enqueue_import_job() -> None:
         if arq_pool is not None:
@@ -288,8 +280,8 @@ async def create_import(
 
 @router.get("", response_model=list[ImportStatusResponse])
 async def list_imports(
+    user: CurrentUser,
     status: str | None = Query(None),
-    user: User = Depends(get_current_user),
     service: ImportService = Depends(get_import_service),
 ) -> list[ImportStatusResponse]:
     jobs = await service.list_import_jobs(user.id, status)
@@ -316,7 +308,7 @@ async def list_imports(
 @router.get("/{job_id}", response_model=ImportStatusResponse)
 async def get_import(
     job_id: UUID,
-    user: User = Depends(get_current_user),
+    user: CurrentUser,
     service: ImportService = Depends(get_import_service),
 ) -> ImportStatusResponse:
     job = await service.get_import_job(job_id, user.id)

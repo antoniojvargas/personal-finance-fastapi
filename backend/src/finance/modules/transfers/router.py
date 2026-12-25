@@ -2,12 +2,10 @@ from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from finance.core.deps import CurrentUser, SessionDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
-from finance.modules.auth.router import get_current_user
 from finance.modules.transactions.models import Transaction
 from finance.modules.transfers.schemas import (
     TransferCreate,
@@ -27,7 +25,7 @@ router = APIRouter(
 )
 
 
-def get_transfer_service(session: AsyncSession = Depends(get_session)) -> TransferService:
+def get_transfer_service(session: SessionDep) -> TransferService:
     from finance.modules.accounts.repository import AccountRepository
     from finance.modules.categories.repository import CategoryRepository
     from finance.modules.transfers.repository import TransferRepository
@@ -70,7 +68,7 @@ def _transfer_to_out(from_txn: Transaction, to_txn: Transaction) -> TransferOut:
 @router.post("", response_model=TransferOut, status_code=status.HTTP_201_CREATED)
 async def create_transfer(
     data: TransferCreate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: TransferService = Depends(get_transfer_service),
 ) -> TransferOut:
     booked_on = date.fromisoformat(data.booked_on)
@@ -90,6 +88,7 @@ async def create_transfer(
 
 @router.get("", response_model=TransferListResponse)
 async def list_transfers(
+    user: CurrentUser,
     account_id: UUID | None = Query(None),
     category_id: UUID | None = Query(None),
     from_date: str | None = Query(None),
@@ -97,7 +96,6 @@ async def list_transfers(
     q: str | None = Query(None),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    user=Depends(get_current_user),
     service: TransferService = Depends(get_transfer_service),
 ) -> TransferListResponse:
     from_date_obj = date.fromisoformat(from_date) if from_date else None
@@ -121,7 +119,7 @@ async def list_transfers(
 @router.get("/{transfer_id}", response_model=TransferOut)
 async def get_transfer(
     transfer_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: TransferService = Depends(get_transfer_service),
 ) -> TransferOut:
     from_txn, to_txn = await service.get_transfer(transfer_id, user.id)
@@ -132,7 +130,7 @@ async def get_transfer(
 async def update_transfer(
     transfer_id: UUID,
     data: TransferUpdate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: TransferService = Depends(get_transfer_service),
 ) -> TransferOut:
     booked_on = date.fromisoformat(data.booked_on) if data.booked_on else None
@@ -152,7 +150,7 @@ async def update_transfer(
 @router.delete("/{transfer_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_transfer(
     transfer_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: TransferService = Depends(get_transfer_service),
 ) -> None:
     await service.delete_transfer(transfer_id, user.id)

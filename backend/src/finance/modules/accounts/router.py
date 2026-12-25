@@ -1,12 +1,10 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance.core.clock import Clock, get_clock
+from finance.core.deps import ClockDep, CurrentUser, SessionDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
 from finance.modules.accounts.schemas import (
     AccountCreate,
     AccountListResponse,
@@ -14,7 +12,6 @@ from finance.modules.accounts.schemas import (
     AccountUpdate,
 )
 from finance.modules.accounts.service import AccountService
-from finance.modules.auth.router import get_current_user
 
 logger = get_logger(__name__)
 
@@ -26,8 +23,8 @@ router = APIRouter(
 
 
 def get_account_service(
-    session: AsyncSession = Depends(get_session),
-    clock: Clock = Depends(get_clock),
+    session: SessionDep,
+    clock: ClockDep,
 ) -> AccountService:
     from finance.modules.accounts.repository import AccountRepository
 
@@ -37,7 +34,7 @@ def get_account_service(
 @router.post("", response_model=AccountOut, status_code=status.HTTP_201_CREATED)
 async def create_account(
     data: AccountCreate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: AccountService = Depends(get_account_service),
 ) -> AccountOut:
     account = await service.create_account(
@@ -60,10 +57,10 @@ async def create_account(
 
 @router.get("", response_model=AccountListResponse)
 async def list_accounts(
+    user: CurrentUser,
     include_archived: bool = Query(False),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    user=Depends(get_current_user),
     service: AccountService = Depends(get_account_service),
 ) -> AccountListResponse:
     accounts_with_balances, next_cursor = await service.list_accounts_paginated(
@@ -91,7 +88,7 @@ async def list_accounts(
 @router.get("/{account_id}", response_model=AccountOut)
 async def get_account(
     account_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: AccountService = Depends(get_account_service),
 ) -> AccountOut:
     account, balance = await service.get_account(account_id, user.id)
@@ -113,7 +110,7 @@ async def get_account(
 async def update_account(
     account_id: UUID,
     data: AccountUpdate,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: AccountService = Depends(get_account_service),
 ) -> AccountOut:
     account, balance = await service.update_account(
@@ -141,7 +138,7 @@ async def update_account(
 @router.patch("/{account_id}/archive", status_code=status.HTTP_204_NO_CONTENT)
 async def archive_account(
     account_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: AccountService = Depends(get_account_service),
 ) -> None:
     await service.archive_account(account_id, user.id)
@@ -150,7 +147,7 @@ async def archive_account(
 @router.delete("/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_account(
     account_id: UUID,
-    user=Depends(get_current_user),
+    user: CurrentUser,
     service: AccountService = Depends(get_account_service),
 ) -> None:
     await service.delete_account(account_id, user.id)

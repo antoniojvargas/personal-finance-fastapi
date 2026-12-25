@@ -228,3 +228,32 @@ async def test_lifespan_cleans_up_if_arq_pool_startup_fails() -> None:
     assert app.state.engine is None
     assert app.state.redis is None
     assert app.state.arq_pool is None
+
+
+def test_core_deps_resolve_from_app_state_and_fallback() -> None:
+    """SettingsDep, RedisDep, and ArqPoolDep read app.state with clean fallbacks."""
+    from fastapi import FastAPI
+    from starlette.requests import HTTPConnection
+
+    from finance.core.deps import get_arq_pool_dep, get_redis_dep, get_settings_dep
+
+    custom_settings = _make_settings(frontend_url="https://custom.example.com")
+    fake_app_redis = MagicMock()
+    fake_fallback_redis = MagicMock()
+    fake_arq_pool = MagicMock()
+    fake_session_manager = MagicMock(redis=fake_fallback_redis)
+
+    app = FastAPI()
+    app.state.settings = custom_settings
+    app.state.redis = fake_app_redis
+    app.state.arq_pool = fake_arq_pool
+    conn = HTTPConnection({"type": "http", "app": app, "headers": []})
+
+    assert get_settings_dep(conn) is custom_settings
+    assert get_redis_dep(conn, fake_session_manager) is fake_app_redis
+    assert get_arq_pool_dep(conn) is fake_arq_pool
+
+    app.state.redis = None
+    app.state.arq_pool = None
+    assert get_redis_dep(conn, fake_session_manager) is fake_fallback_redis
+    assert get_arq_pool_dep(conn) is None

@@ -3,13 +3,10 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance.core.clock import Clock, get_clock
+from finance.core.deps import ClockDep, CurrentUser, SessionDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
-from finance.db.engine import get_session
-from finance.modules.auth.router import get_current_user
 from finance.modules.reports.schemas import (
     CashflowMonth,
     CashflowReportResponse,
@@ -28,8 +25,8 @@ router = APIRouter(
 
 
 def get_reports_service(
-    session: AsyncSession = Depends(get_session),
-    clock: Clock = Depends(get_clock),
+    session: SessionDep,
+    clock: ClockDep,
 ) -> ReportsService:
     from finance.modules.reports.repository import ReportsRepository
 
@@ -38,11 +35,11 @@ def get_reports_service(
 
 @router.get("/spending", response_model=SpendingReportResponse)
 async def get_spending_report(
+    user: CurrentUser,
     from_: str = Query(..., alias="from", description="Start date (YYYY-MM-DD)"),
     to: str = Query(..., alias="to", description="End date (YYYY-MM-DD)"),
     group_by: str = Query("category", pattern="^(category|month)$"),
     currency: str | None = Query(None, pattern="^[A-Z]{3}$"),
-    user=Depends(get_current_user),
     service: ReportsService = Depends(get_reports_service),
 ) -> SpendingReportResponse:
     """
@@ -79,12 +76,12 @@ async def get_spending_report(
 
 @router.get("/cashflow", response_model=CashflowReportResponse)
 async def get_cashflow_report(
+    user: CurrentUser,
     months: int = Query(12, ge=1, le=60, description="Number of months to include"),
     currency: str | None = Query(None, pattern="^[A-Z]{3}$", description="ISO 4217 currency code"),
     reference_date: str | None = Query(
         None, description="Reference date for month calculation (YYYY-MM-DD, for testing)"
     ),
-    user=Depends(get_current_user),
     service: ReportsService = Depends(get_reports_service),
 ) -> CashflowReportResponse:
     """
