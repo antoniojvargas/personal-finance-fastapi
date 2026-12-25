@@ -252,6 +252,3 @@ class TransactionService:
                 currency=currency,
             ),
         )
-
-    async def get_uncategorized_count(self, user_id: UUID) -> int:
-        return await self.repository.count_uncategorized(user_id)

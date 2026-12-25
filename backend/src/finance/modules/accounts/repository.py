@@ -62,30 +62,6 @@ class AccountRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
-    async def list_by_user_with_balances(self, user_id: UUID, include_archived: bool = False):
-        """List accounts with calculated balances in single query."""
-        from finance.modules.transactions.models import Transaction
-
-        balance_expr = (
-            Account.opening_balance_minor + func.coalesce(func.sum(Transaction.amount_minor), 0)
-        ).label("current_balance_minor")
-
-        stmt = (
-            select(Account, balance_expr)
-            .select_from(Account)
-            .outerjoin(
-                Transaction,
-                (Transaction.account_id == Account.id) & (Transaction.user_id == Account.user_id),
-            )
-            .where(Account.user_id == user_id)
-            .group_by(Account.id)
-        )
-        if not include_archived:
-            stmt = stmt.where(Account.archived_at.is_(None))
-        stmt = stmt.order_by(Account.created_at.desc())
-        result = await self.session.execute(stmt)
-        return result.all()
-
     async def list_by_user_with_balances_paginated(
         self,
         user_id: UUID,
@@ -191,24 +167,6 @@ class AccountRepository:
         )
         result = await self.session.execute(stmt)
         return (result.scalar() or 0) > 0
-
-    async def get_balance(self, account_id: UUID, user_id: UUID) -> int | None:
-        from finance.modules.transactions.models import Transaction
-
-        stmt = (
-            select(
-                Account.opening_balance_minor + func.coalesce(func.sum(Transaction.amount_minor), 0)
-            )
-            .select_from(Account)
-            .outerjoin(
-                Transaction,
-                (Transaction.account_id == Account.id) & (Transaction.user_id == Account.user_id),
-            )
-            .where(Account.id == account_id, Account.user_id == user_id)
-        )
-
-        result = await self.session.execute(stmt)
-        return result.scalar()
 
     async def delete(self, account_id: UUID, user_id: UUID) -> bool:
         stmt = delete(Account).where(Account.id == account_id, Account.user_id == user_id)

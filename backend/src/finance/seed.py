@@ -4,7 +4,6 @@ import asyncio
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.db.engine import get_session_factory, init_db
@@ -20,14 +19,13 @@ async def seed_database() -> None:
     init_db()
     session_factory = get_session_factory()
 
-    async with session_factory() as session:
-        async with session.begin():
-            await _seed_user(session)
-            user = await _get_user(session)
-            await _seed_accounts(session, user)
-            await _seed_categories(session, user)
-            await _seed_transactions(session, user)
-            await _seed_budgets(session, user)
+    async with session_factory() as session, session.begin():
+        await _seed_user(session)
+        user = await _get_user(session)
+        await _seed_accounts(session, user)
+        await _seed_categories(session, user)
+        await _seed_transactions(session, user)
+        await _seed_budgets(session, user)
 
 
 async def _get_user(session: AsyncSession) -> User:
@@ -540,17 +538,18 @@ async def _seed_transactions(session: AsyncSession, user: User) -> None:
             )
 
         # Dining out (2-3 times per month)
-        if current_date.day in [10, 20, 30]:
-            if current_date.day <= 28:  # Avoid issues with short months
-                amount = -int(2500 + (hash(str(current_date)) % 3000))  # -25 to -55 EUR
-                add_txn(
-                    checking,
-                    current_date,
-                    amount,
-                    "Restaurant",
-                    categories["Dining Out"],
-                    "Dining out",
-                )
+        if (
+            current_date.day in [10, 20, 30] and current_date.day <= 28
+        ):  # Avoid issues with short months
+            amount = -int(2500 + (hash(str(current_date)) % 3000))  # -25 to -55 EUR
+            add_txn(
+                checking,
+                current_date,
+                amount,
+                "Restaurant",
+                categories["Dining Out"],
+                "Dining out",
+            )
 
         # Fuel (every 10-14 days)
         if current_date.day in [8, 22]:

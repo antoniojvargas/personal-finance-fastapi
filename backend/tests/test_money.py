@@ -246,7 +246,7 @@ def test_sub_inverse(amount: int, currency: str) -> None:
 def test_neg_inverse(amount: int, currency: str) -> None:
     """Test that negation is inverse."""
     m = Money(amount, currency)
-    assert -(-m) == m  # noqa: B002
+    assert -(-m) == m  # noqa: B002 -- intentionally tests unary double-negation property
 
 
 @given(amount=st.integers(min_value=-10000, max_value=10000), currency=all_currencies)

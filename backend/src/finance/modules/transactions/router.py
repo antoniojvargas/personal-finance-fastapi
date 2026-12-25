@@ -116,25 +116,23 @@ async def create_transfer(
         data.category_id,
         data.notes,
     )
-    result = []
-    for txn in (from_txn, to_txn):
-        result.append(
-            TransactionOut(
-                id=str(txn.id),
-                user_id=str(txn.user_id),
-                account_id=str(txn.account_id),
-                booked_on=txn.booked_on.isoformat(),
-                amount_minor=txn.amount_minor,
-                description=txn.description,
-                category_id=str(txn.category_id) if txn.category_id else None,
-                transfer_id=str(txn.transfer_id) if txn.transfer_id else None,
-                import_hash=txn.import_hash,
-                notes=txn.notes,
-                created_at=txn.created_at.isoformat(),
-                updated_at=txn.updated_at.isoformat(),
-            )
+    return [
+        TransactionOut(
+            id=str(txn.id),
+            user_id=str(txn.user_id),
+            account_id=str(txn.account_id),
+            booked_on=txn.booked_on.isoformat(),
+            amount_minor=txn.amount_minor,
+            description=txn.description,
+            category_id=str(txn.category_id) if txn.category_id else None,
+            transfer_id=str(txn.transfer_id) if txn.transfer_id else None,
+            import_hash=txn.import_hash,
+            notes=txn.notes,
+            created_at=txn.created_at.isoformat(),
+            updated_at=txn.updated_at.isoformat(),
         )
-    return result
+        for txn in (from_txn, to_txn)
+    ]
 
 
 @router.get("", response_model=TransactionListResponse)
@@ -165,24 +163,23 @@ async def list_transactions(
         limit,
     )
 
-    result = []
-    for txn in transactions:
-        result.append(
-            TransactionOut(
-                id=str(txn.id),
-                user_id=str(txn.user_id),
-                account_id=str(txn.account_id),
-                booked_on=txn.booked_on.isoformat(),
-                amount_minor=txn.amount_minor,
-                description=txn.description,
-                category_id=str(txn.category_id) if txn.category_id else None,
-                transfer_id=str(txn.transfer_id) if txn.transfer_id else None,
-                import_hash=txn.import_hash,
-                notes=txn.notes,
-                created_at=txn.created_at.isoformat(),
-                updated_at=txn.updated_at.isoformat(),
-            )
+    result = [
+        TransactionOut(
+            id=str(txn.id),
+            user_id=str(txn.user_id),
+            account_id=str(txn.account_id),
+            booked_on=txn.booked_on.isoformat(),
+            amount_minor=txn.amount_minor,
+            description=txn.description,
+            category_id=str(txn.category_id) if txn.category_id else None,
+            transfer_id=str(txn.transfer_id) if txn.transfer_id else None,
+            import_hash=txn.import_hash,
+            notes=txn.notes,
+            created_at=txn.created_at.isoformat(),
+            updated_at=txn.updated_at.isoformat(),
         )
+        for txn in transactions
+    ]
     return TransactionListResponse(transactions=result, next_cursor=next_cursor)
 
 

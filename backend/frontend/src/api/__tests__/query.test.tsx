@@ -27,8 +27,8 @@ function mountWithProviders(element: ReactElement, client: QueryClient, initialE
   return container;
 }
 
-async function flushPromises() {
-  await act(async () => {
+function flushOnce(): Promise<void> {
+  return act(async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
   });
 }
@@ -166,9 +166,11 @@ describe('useMe and meQueryOptions', () => {
     }
 
     const container = mountWithProviders(<MeConsumer />, client);
-    await flushPromises();
+    await vi.waitFor(async () => {
+      await flushOnce();
+      expect(container.querySelector('[data-testid="email"]')?.textContent).toBe('me@example.com');
+    });
 
-    expect(container.querySelector('[data-testid="email"]')?.textContent).toBe('me@example.com');
     expect(client.getQueryData(queryKeys.auth.me())).toEqual(profile);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0][0])).toBe('http://localhost/api/auth/me');
@@ -218,11 +220,13 @@ describe('useLogout', () => {
     act(() => {
       button?.click();
     });
-    await flushPromises();
+    await vi.waitFor(async () => {
+      await flushOnce();
+      expect(container.querySelector('[data-testid="login-page"]')?.textContent).toBe('Login');
+    });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0][0])).toBe('http://localhost/api/auth/logout');
     expect(client.getQueryCache().getAll()).toHaveLength(0);
-    expect(container.querySelector('[data-testid="login-page"]')?.textContent).toBe('Login');
   });
 });

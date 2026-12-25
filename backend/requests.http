@@ -1,0 +1,458 @@
+# Personal Finance API — Complete HTTP Request Collection
+# Compatible with VS Code REST Client and JetBrains HTTP Client.
+#
+# Quick start:
+#   1. Start the dev stack: `docker compose up --build`
+#   2. Request a magic link below (`POST /api/auth/magic-link`)
+#   3. Open Mailpit (http://localhost:8025), copy the `token` query parameter,
+#      paste it into `@magicToken`, and execute `POST /api/auth/verify`.
+#   4. The `session` cookie is stored automatically by REST Client / JetBrains,
+#      or paste it into `@sessionCookie` if running requests individually.
+#   5. Run create requests in order so chained variables resolve automatically.
+
+@baseUrl = http://localhost:3000
+@email = demo@example.com
+@magicToken = replace-with-token-from-mailpit
+@sessionCookie = replace-with-session-cookie-if-needed
+@month = 2025-01
+@fromDate = 2025-01-01
+@toDate = 2025-01-31
+@currency = EUR
+
+# =============================================================================
+# Health
+# =============================================================================
+
+### Health check
+GET {{baseUrl}}/api/health
+Accept: application/json
+
+# =============================================================================
+# Auth (/api/auth)
+# =============================================================================
+
+### Request magic link (check Mailpit at http://localhost:8025)
+# @name requestMagicLink
+POST {{baseUrl}}/api/auth/magic-link
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+### Verify magic link token (sets HttpOnly session cookie)
+# @name verifyMagicLink
+POST {{baseUrl}}/api/auth/verify
+Content-Type: application/json
+
+{
+  "token": "{{magicToken}}"
+}
+
+### Get current authenticated user
+GET {{baseUrl}}/api/auth/me
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+# =============================================================================
+# Accounts (/api/accounts)
+# =============================================================================
+
+### Create checking account
+# @name createAccount
+POST {{baseUrl}}/api/accounts
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "name": "Main Checking",
+  "type": "checking",
+  "currency": "{{currency}}",
+  "opening_balance_minor": 150000
+}
+
+@accountId = {{createAccount.response.body.$.id}}
+
+### Create savings account (target for transfers)
+# @name createSavingsAccount
+POST {{baseUrl}}/api/accounts
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "name": "Emergency Savings",
+  "type": "savings",
+  "currency": "{{currency}}",
+  "opening_balance_minor": 500000
+}
+
+@savingsAccountId = {{createSavingsAccount.response.body.$.id}}
+
+### List accounts
+GET {{baseUrl}}/api/accounts?include_archived=false&limit=50
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get account by ID
+GET {{baseUrl}}/api/accounts/{{accountId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Update account
+PATCH {{baseUrl}}/api/accounts/{{accountId}}
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "name": "Primary Checking",
+  "opening_balance_minor": 160000
+}
+
+# =============================================================================
+# Categories & Rules (/api/categories)
+# =============================================================================
+
+### Create parent expense category
+# @name createParentCategory
+POST {{baseUrl}}/api/categories
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "name": "Food",
+  "kind": "expense"
+}
+
+@parentCategoryId = {{createParentCategory.response.body.$.id}}
+
+### Create child expense category
+# @name createCategory
+POST {{baseUrl}}/api/categories
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "name": "Groceries",
+  "kind": "expense",
+  "parent_id": "{{parentCategoryId}}"
+}
+
+@categoryId = {{createCategory.response.body.$.id}}
+
+### List categories as tree
+GET {{baseUrl}}/api/categories?kind=expense
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get category by ID
+GET {{baseUrl}}/api/categories/{{categoryId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Update category
+PATCH {{baseUrl}}/api/categories/{{categoryId}}
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "name": "Supermarkets"
+}
+
+### Create categorization rule
+# @name createRule
+POST {{baseUrl}}/api/categories/rules
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "pattern": "supermarket",
+  "match_type": "contains",
+  "category_id": "{{categoryId}}",
+  "priority": 10
+}
+
+@ruleId = {{createRule.response.body.$.id}}
+
+### List categorization rules
+GET {{baseUrl}}/api/categories/rules
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get categorization rule by ID
+GET {{baseUrl}}/api/categories/rules/{{ruleId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Update categorization rule
+PATCH {{baseUrl}}/api/categories/rules/{{ruleId}}
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "pattern": "mercadona",
+  "priority": 20
+}
+
+### Apply categorization rules to uncategorized transactions
+POST {{baseUrl}}/api/categories/rules/apply
+Cookie: session={{sessionCookie}}
+
+# =============================================================================
+# Transactions (/api/transactions)
+# =============================================================================
+
+### Create transaction (negative = expense, positive = income)
+# @name createTransaction
+POST {{baseUrl}}/api/transactions
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "account_id": "{{accountId}}",
+  "booked_on": "2025-01-15",
+  "amount_minor": -4599,
+  "description": "Mercadona weekly shop",
+  "category_id": "{{categoryId}}",
+  "notes": "Card purchase"
+}
+
+@txnId = {{createTransaction.response.body.$.id}}
+
+### Create legacy transfer via transactions endpoint
+POST {{baseUrl}}/api/transactions/transfer
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "from_account_id": "{{accountId}}",
+  "to_account_id": "{{savingsAccountId}}",
+  "booked_on": "2025-01-18",
+  "from_amount_minor": -25000,
+  "to_amount_minor": 25000,
+  "description": "Monthly savings transfer",
+  "notes": "Legacy endpoint"
+}
+
+### List transactions (filtered + cursor pagination)
+GET {{baseUrl}}/api/transactions?account_id={{accountId}}&from_date={{fromDate}}&to_date={{toDate}}&limit=50
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get transaction by ID
+GET {{baseUrl}}/api/transactions/{{txnId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Update transaction
+PATCH {{baseUrl}}/api/transactions/{{txnId}}
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "amount_minor": -4999,
+  "description": "Mercadona updated",
+  "notes": "Adjusted receipt"
+}
+
+# =============================================================================
+# Transfers (/api/transfers)
+# =============================================================================
+
+### Create transfer
+# @name createTransfer
+POST {{baseUrl}}/api/transfers
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "from_account_id": "{{accountId}}",
+  "to_account_id": "{{savingsAccountId}}",
+  "booked_on": "2025-01-20",
+  "from_amount_minor": -50000,
+  "to_amount_minor": 50000,
+  "description": "Reserve fund",
+  "notes": "Monthly allocation"
+}
+
+@transferId = {{createTransfer.response.body.$.transfer_id}}
+
+### List transfers
+GET {{baseUrl}}/api/transfers?from_date={{fromDate}}&to_date={{toDate}}&limit=50
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get transfer by ID
+GET {{baseUrl}}/api/transfers/{{transferId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Update transfer
+PATCH {{baseUrl}}/api/transfers/{{transferId}}
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "description": "Updated reserve fund",
+  "notes": "Updated note"
+}
+
+# =============================================================================
+# Budgets (/api/budgets)
+# =============================================================================
+
+### Create monthly budget (expense category required)
+# @name createBudget
+POST {{baseUrl}}/api/budgets
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "category_id": "{{categoryId}}",
+  "month": "{{month}}",
+  "limit_minor": 40000
+}
+
+@budgetId = {{createBudget.response.body.$.id}}
+
+### List budgets with spending for a month
+GET {{baseUrl}}/api/budgets?month={{month}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get budget by ID
+GET {{baseUrl}}/api/budgets/{{budgetId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Update budget limit
+PATCH {{baseUrl}}/api/budgets/{{budgetId}}
+Content-Type: application/json
+Cookie: session={{sessionCookie}}
+
+{
+  "limit_minor": 45000
+}
+
+# =============================================================================
+# CSV Imports (/api/imports)
+# =============================================================================
+
+### Preview CSV import (inline multipart upload)
+POST {{baseUrl}}/api/imports/preview
+Content-Type: multipart/form-data; boundary=FinanceBoundary
+Cookie: session={{sessionCookie}}
+
+--FinanceBoundary
+Content-Disposition: form-data; name="file"; filename="statement.csv"
+Content-Type: text/csv
+
+Date,Description,Amount
+2025-01-02,Coffee shop,-3.50
+2025-01-03,Salary,2500.00
+--FinanceBoundary--
+
+### Start asynchronous CSV import job
+# @name createImport
+POST {{baseUrl}}/api/imports
+Content-Type: multipart/form-data; boundary=FinanceBoundary
+Cookie: session={{sessionCookie}}
+
+--FinanceBoundary
+Content-Disposition: form-data; name="account_id"
+
+{{accountId}}
+--FinanceBoundary
+Content-Disposition: form-data; name="mapping"
+
+{"date":"Date","description":"Description","amount":"Amount"}
+--FinanceBoundary
+Content-Disposition: form-data; name="file"; filename="statement.csv"
+Content-Type: text/csv
+
+Date,Description,Amount
+2025-01-02,Coffee shop,-3.50
+2025-01-03,Salary,2500.00
+--FinanceBoundary--
+
+@importJobId = {{createImport.response.body.$.import_id}}
+
+### List import jobs
+GET {{baseUrl}}/api/imports
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Get import job status by ID
+GET {{baseUrl}}/api/imports/{{importJobId}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+# =============================================================================
+# Reports (/api/reports)
+# =============================================================================
+
+### Spending report grouped by category
+GET {{baseUrl}}/api/reports/spending?from={{fromDate}}&to={{toDate}}&group_by=category&currency={{currency}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Spending report grouped by month
+GET {{baseUrl}}/api/reports/spending?from={{fromDate}}&to={{toDate}}&group_by=month&currency={{currency}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+### Cashflow report
+GET {{baseUrl}}/api/reports/cashflow?months=12&currency={{currency}}
+Accept: application/json
+Cookie: session={{sessionCookie}}
+
+# =============================================================================
+# Cleanup / Deletes (destructive — run in reverse dependency order)
+# =============================================================================
+
+### Delete budget
+DELETE {{baseUrl}}/api/budgets/{{budgetId}}
+Cookie: session={{sessionCookie}}
+
+### Delete categorization rule
+DELETE {{baseUrl}}/api/categories/rules/{{ruleId}}
+Cookie: session={{sessionCookie}}
+
+### Delete category
+DELETE {{baseUrl}}/api/categories/{{categoryId}}
+Cookie: session={{sessionCookie}}
+
+### Delete transfer
+DELETE {{baseUrl}}/api/transfers/{{transferId}}
+Cookie: session={{sessionCookie}}
+
+### Delete transaction
+DELETE {{baseUrl}}/api/transactions/{{txnId}}
+Cookie: session={{sessionCookie}}
+
+### Archive account
+PATCH {{baseUrl}}/api/accounts/{{accountId}}/archive
+Cookie: session={{sessionCookie}}
+
+### Delete account (succeeds only when it has no transactions)
+DELETE {{baseUrl}}/api/accounts/{{accountId}}
+Cookie: session={{sessionCookie}}
+
+# =============================================================================
+# Logout
+# =============================================================================
+
+### Logout current session
+POST {{baseUrl}}/api/auth/logout
+Cookie: session={{sessionCookie}}
+
+### Logout all sessions for current user
+POST {{baseUrl}}/api/auth/logout-all
+Cookie: session={{sessionCookie}}
+
+# =============================================================================
+# WebSocket (reference — connect with websocat / browser / wscat)
+# =============================================================================
+# wscat -c ws://localhost:3000/api/ws \
+#   -H "Origin: http://localhost:5173" \
+#   -H "Cookie: session=<SESSION_ID>"
+# Emits JSON envelopes: { "type": "import_progress" | "ledger_update" | "notification", "payload": {...} }

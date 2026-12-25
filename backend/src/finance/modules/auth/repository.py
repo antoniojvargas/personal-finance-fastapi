@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.clock import Clock, get_clock
@@ -102,15 +102,5 @@ class AuthRepository:
             .where(Session.user_id == user_id, Session.revoked_at.is_(None))
             .values(revoked_at=self.clock.now())
         )
-        result = await self.session.execute(stmt)
-        return result.rowcount
-
-    async def delete_expired_sessions(self) -> int:
-        stmt = delete(Session).where(Session.expires_at <= self.clock.now())
-        result = await self.session.execute(stmt)
-        return result.rowcount
-
-    async def delete_expired_login_tokens(self) -> int:
-        stmt = delete(LoginToken).where(LoginToken.expires_at <= self.clock.now())
         result = await self.session.execute(stmt)
         return result.rowcount
