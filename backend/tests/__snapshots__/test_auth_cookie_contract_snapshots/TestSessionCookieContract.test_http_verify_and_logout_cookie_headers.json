@@ -1,0 +1,26 @@
+{
+  "app_env": "test",
+  "logout_set_cookie": {
+    "attributes": {
+      "expires": "<HTTP_DATE>",
+      "httponly": true,
+      "max-age": "0",
+      "path": "/",
+      "samesite": "lax",
+      "secure": true
+    },
+    "name": "session",
+    "value": "\"\""
+  },
+  "verify_set_cookie": {
+    "attributes": {
+      "httponly": true,
+      "max-age": "2592000",
+      "path": "/",
+      "samesite": "lax",
+      "secure": true
+    },
+    "name": "session",
+    "value": "<SESSION_ID>"
+  }
+}

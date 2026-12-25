@@ -1,0 +1,100 @@
+{
+  "development": {
+    "clear": {
+      "attributes": {
+        "expires": "<HTTP_DATE>",
+        "httponly": true,
+        "max-age": "0",
+        "path": "/",
+        "samesite": "lax"
+      },
+      "name": "session",
+      "value": "\"\""
+    },
+    "set": {
+      "attributes": {
+        "httponly": true,
+        "max-age": "2592000",
+        "path": "/",
+        "samesite": "lax"
+      },
+      "name": "session",
+      "value": "<SESSION_ID>"
+    }
+  },
+  "production": {
+    "clear": {
+      "attributes": {
+        "expires": "<HTTP_DATE>",
+        "httponly": true,
+        "max-age": "0",
+        "path": "/",
+        "samesite": "lax",
+        "secure": true
+      },
+      "name": "session",
+      "value": "\"\""
+    },
+    "set": {
+      "attributes": {
+        "httponly": true,
+        "max-age": "2592000",
+        "path": "/",
+        "samesite": "lax",
+        "secure": true
+      },
+      "name": "session",
+      "value": "<SESSION_ID>"
+    }
+  },
+  "staging": {
+    "clear": {
+      "attributes": {
+        "expires": "<HTTP_DATE>",
+        "httponly": true,
+        "max-age": "0",
+        "path": "/",
+        "samesite": "lax",
+        "secure": true
+      },
+      "name": "session",
+      "value": "\"\""
+    },
+    "set": {
+      "attributes": {
+        "httponly": true,
+        "max-age": "2592000",
+        "path": "/",
+        "samesite": "lax",
+        "secure": true
+      },
+      "name": "session",
+      "value": "<SESSION_ID>"
+    }
+  },
+  "test": {
+    "clear": {
+      "attributes": {
+        "expires": "<HTTP_DATE>",
+        "httponly": true,
+        "max-age": "0",
+        "path": "/",
+        "samesite": "lax",
+        "secure": true
+      },
+      "name": "session",
+      "value": "\"\""
+    },
+    "set": {
+      "attributes": {
+        "httponly": true,
+        "max-age": "2592000",
+        "path": "/",
+        "samesite": "lax",
+        "secure": true
+      },
+      "name": "session",
+      "value": "<SESSION_ID>"
+    }
+  }
+}
