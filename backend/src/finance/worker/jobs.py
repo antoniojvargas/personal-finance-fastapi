@@ -5,7 +5,7 @@ import csv
 import hashlib
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
@@ -21,8 +21,8 @@ from finance.core.config import get_settings
 from finance.core.logging import get_logger
 from finance.core.money import Money
 from finance.modules.accounts.models import Account
-from finance.modules.auth import models as auth_models  # noqa: F401
-from finance.modules.budgets import models as budgets_models  # noqa: F401
+from finance.modules.auth import models as auth_models  # noqa: F401 -- register ORM model on metadata
+from finance.modules.budgets import models as budgets_models  # noqa: F401 -- register ORM model on metadata
 from finance.modules.categories.models import Category, CategoryRule
 from finance.modules.categories.rule_engine import MatchResult, Rule, RuleEngine
 from finance.modules.imports.models import ImportJob, ImportStatus
@@ -106,7 +106,7 @@ def detect_encoding_and_delimiter(content: bytes) -> tuple[str, str]:
     return encoding, delimiter
 
 
-def parse_amount(amount_str: str, currency: str) -> int:  # noqa: PLR0912
+def parse_amount(amount_str: str, currency: str) -> int:  # noqa: PLR0912 -- handles multiple bank CSV formats
     """Parse amount string to minor units."""
     # Handle various formats: "1,234.56", "1.234,56", "1234.56", "-1,234.56"
     amount_str = amount_str.strip()
@@ -172,7 +172,7 @@ def parse_date(date_str: str) -> date:
 
     for fmt in formats:
         try:
-            return datetime.strptime(date_str, fmt).date()
+            return datetime.strptime(date_str, fmt).replace(tzinfo=UTC).date()
         except ValueError:
             continue
 
@@ -572,7 +572,7 @@ def _advance_seen_keys_sync(
             booked_on, description, amount_minor = _parse_row_core(
                 row, date_col, desc_col, amount_col, debit_col, credit_col, currency
             )
-        except Exception:  # noqa: S112
+        except Exception:  # noqa: S112 -- malformed row falls through to next format candidate
             continue
         norm_desc = normalize_description(description)
         key = (booked_on, amount_minor, norm_desc)

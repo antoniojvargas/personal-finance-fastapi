@@ -38,19 +38,19 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --no-default-groups --group lint --group test
 
       - name: Run ruff check
         working-directory: backend
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
 
       - name: Run ruff format check
         working-directory: backend
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
 
       - name: Run mypy
         working-directory: backend
-        run: uv run mypy .
+        run: uv run --no-sync mypy .
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -132,11 +132,11 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --no-default-groups --group test
 
       - name: Run pytest with coverage
         working-directory: backend
-        run: uv run pytest --cov=finance --cov-report=term-missing --cov-branch
+        run: uv run --no-sync pytest --cov=finance --cov-report=term-missing --cov-branch
 
   frontend-test:
     name: Frontend tests & build
