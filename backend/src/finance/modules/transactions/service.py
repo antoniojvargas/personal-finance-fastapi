@@ -193,7 +193,7 @@ class TransactionService:
             notes,
         )
         logger.info(
-            "transfer_created",
+            "transaction_transfer_created",
             transfer_id=str(from_txn.transfer_id),
             user_id=str(user_id),
         )

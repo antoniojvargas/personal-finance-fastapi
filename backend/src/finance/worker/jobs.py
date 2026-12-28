@@ -292,7 +292,9 @@ async def _cleanup_job_file(job: ImportJob, file_path: Path) -> None:
     if safe_path is not None:
         deleted = await _delete_file_async(safe_path)
         if deleted:
-            logger.info("import_file_deleted", job_id=str(job.id), file_path=str(safe_path))
+            logger.info(
+                "import_file_deleted_on_cleanup", job_id=str(job.id), file_path=str(safe_path)
+            )
     job.file_path = None
 
 
@@ -733,7 +735,17 @@ async def _process_batch(
     job.processed = last_processed
 
     for event_name, payload in warnings:
-        logger.warning(event_name, job_id=str(job.id), **payload)
+        match event_name:
+            case "import_category_kind_mismatch":
+                logger.warning("import_category_kind_mismatch", job_id=str(job.id), **payload)
+            case "import_category_not_found":
+                logger.warning("import_category_not_found", job_id=str(job.id), **payload)
+            case "import_row_error":
+                logger.warning("import_row_error", job_id=str(job.id), **payload)
+            case _:
+                logger.warning(
+                    "import_row_warning", job_id=str(job.id), warning_type=event_name, **payload
+                )
 
     if not transactions_data:
         return 0, 0, errors

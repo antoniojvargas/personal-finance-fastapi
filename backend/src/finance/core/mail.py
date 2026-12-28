@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,8 +11,9 @@ from typing import Protocol
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from finance.core.config import get_settings
+from finance.core.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class Mailer(Protocol):
@@ -88,9 +88,9 @@ class SmtpMailer:
                 password=self._password or None,
                 start_tls=self._use_tls,
             )
-            logger.info("Email sent to %s", to)
+            logger.info("email_sent", recipient=to)
         except Exception as exc:
-            logger.exception("Failed to send email to %s", to)
+            logger.exception("email_send_failed", recipient=to, error=str(exc))
             raise MailError(f"Failed to send email: {exc}") from exc
 
     async def send_magic_link(self, to: str, token: str) -> None:
@@ -131,7 +131,7 @@ class InMemoryMailer:
     ) -> None:
         async with self._lock:
             self.sent_emails.append(SentEmail(to=to, subject=subject, text=text, html=html))
-            logger.debug("In-memory email captured for %s", to)
+            logger.debug("email_captured_in_memory", recipient=to)
 
     async def send_magic_link(self, to: str, token: str) -> None:
         settings = get_settings()
