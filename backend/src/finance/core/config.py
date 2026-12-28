@@ -92,6 +92,10 @@ class Settings(BaseModel):
     import_upload_dir: str = Field(default="/data/uploads")
     import_max_file_size_mb: int = Field(default=5)
 
+    # OpenTelemetry
+    otel_service_name: str = Field(default="finance-api")
+    otel_exporter_otlp_endpoint: str | None = None
+
     @property
     def resolved_database_url(self) -> str:
         return self.database_url
@@ -181,6 +185,8 @@ def _load_raw_settings() -> dict[str, Any]:
         "session_ttl_days": _get_env_int("SESSION_TTL_DAYS", 30),
         "import_upload_dir": _get_env("IMPORT_UPLOAD_DIR", "/data/uploads"),
         "import_max_file_size_mb": _get_env_int("IMPORT_MAX_FILE_SIZE_MB", 5),
+        "otel_service_name": _get_env("OTEL_SERVICE_NAME", "finance-api"),
+        "otel_exporter_otlp_endpoint": _get_env("OTEL_EXPORTER_OTLP_ENDPOINT") or None,
     }
 
 

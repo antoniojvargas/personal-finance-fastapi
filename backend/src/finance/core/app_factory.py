@@ -23,6 +23,11 @@ from finance.core.middleware import (
     add_security_headers_middleware,
 )
 from finance.core.sessions import close_session_manager
+from finance.core.telemetry import (
+    configure_telemetry,
+    instrument_fastapi_app,
+    shutdown_telemetry,
+)
 from finance.db.engine import close_db, get_engine, init_db
 from finance.modules.accounts.router import router as accounts_router
 from finance.modules.auth.router import router as auth_router
@@ -171,6 +176,7 @@ def _build_lifespan(
         redis_client: redis.Redis | None = None
         arq_pool: ArqRedis | None = None
         try:
+            configure_telemetry(settings=settings)
             init_db()
             app.state.engine = get_engine()
 
@@ -205,6 +211,7 @@ def _build_lifespan(
             await close_db()
             app.state.engine = None
             logger.info("application_shutdown")
+            shutdown_telemetry()
 
     return lifespan
 
@@ -288,5 +295,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _custom_openapi(app)
 
     app.openapi = custom_openapi  # type: ignore[method-assign]
+
+    instrument_fastapi_app(app)
 
     return app

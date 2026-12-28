@@ -19,8 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
 from finance.core.domain_rules import normalize_description
-from finance.core.logging import get_logger
+from finance.core.logging import configure_logging, get_logger
 from finance.core.money import Money
+from finance.core.telemetry import (
+    configure_telemetry,
+    instrument_sqlalchemy_engine,
+    shutdown_telemetry,
+    traced_arq_job,
+)
 from finance.modules.accounts.models import Account
 from finance.modules.auth import models as auth_models  # noqa: F401 -- register ORM model on metadata
 from finance.modules.budgets import models as budgets_models  # noqa: F401 -- register ORM model on metadata
@@ -71,6 +77,7 @@ async def get_worker_engine() -> async_sessionmaker[AsyncSession]:
             settings.resolved_database_url,
             **settings.sqlalchemy_pool_kwargs(),
         )
+        instrument_sqlalchemy_engine(_engine)
         _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
     return _session_factory
 
@@ -891,7 +898,11 @@ async def _mark_job_failed_on_final_attempt(
         await _publish_progress(failed_job)
 
 
-async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
+async def process_csv_import(
+    ctx: object,
+    job_id: str,
+    trace_context: dict[str, str] | None = None,
+) -> ImportResult:
     """
     Process CSV import job.
 
@@ -902,6 +913,16 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
     - category: column for category name (optional)
     - type: column for transaction type "income"/"expense" (optional, inferred from amount sign)
     """
+    async with traced_arq_job(
+        "process_csv_import",
+        ctx,
+        trace_context=trace_context,
+        attributes={"import.job_id": job_id},
+    ):
+        return await _run_process_csv_import(ctx, job_id)
+
+
+async def _run_process_csv_import(ctx: object, job_id: str) -> ImportResult:
     session_factory = await get_worker_engine()
     resolved_file_path: Path | None = None
     terminal_cleanup_done = False
@@ -992,6 +1013,18 @@ async def cleanup_orphan_import_files(
     max_age_hours: int = ORPHAN_IMPORT_MAX_AGE_HOURS,
 ) -> dict[str, int]:
     """Remove uploaded CSV files older than max_age_hours with no active import job."""
+    async with traced_arq_job(
+        "cleanup_orphan_import_files",
+        ctx,
+        attributes={"cleanup.max_age_hours": max_age_hours},
+    ):
+        return await _run_cleanup_orphan_import_files(ctx, max_age_hours)
+
+
+async def _run_cleanup_orphan_import_files(
+    ctx: object,
+    max_age_hours: int = ORPHAN_IMPORT_MAX_AGE_HOURS,
+) -> dict[str, int]:
     clock = _resolve_clock(ctx)
     cutoff = clock.now() - timedelta(hours=max_age_hours)
     upload_dir_str = get_settings().import_upload_dir
@@ -1033,11 +1066,25 @@ async def cleanup_orphan_import_files(
     return {"scanned": len(expired_files), "deleted": deleted}
 
 
+async def startup_worker(ctx: object) -> None:
+    """Initialize logging and OpenTelemetry tracing for the arq worker."""
+    configure_logging()
+    settings = get_settings()
+    service_name = (
+        settings.otel_service_name
+        if settings.otel_service_name != "finance-api"
+        else "finance-worker"
+    )
+    configure_telemetry(settings=settings, service_name=service_name)
+    logger.info("worker_startup_complete", service_name=service_name)
+
+
 async def shutdown_worker(ctx: object) -> None:
-    """Clean up worker Redis and database engine resources on shutdown."""
+    """Clean up worker Redis, database engine, and telemetry resources on shutdown."""
     await close_redis_client()
     await close_worker_engine()
     logger.info("worker_shutdown_complete")
+    shutdown_telemetry()
 
 
 # Worker settings will import this

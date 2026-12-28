@@ -8,15 +8,18 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from finance.core.config import get_settings
+from finance.core.telemetry import instrument_sqlalchemy_engine
 
 
 def create_engine() -> AsyncEngine:
     settings = get_settings()
-    return create_async_engine(
+    engine = create_async_engine(
         settings.resolved_database_url,
         **settings.sqlalchemy_pool_kwargs(),
         echo=settings.is_development,
     )
+    instrument_sqlalchemy_engine(engine)
+    return engine
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

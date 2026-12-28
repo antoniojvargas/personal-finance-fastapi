@@ -150,6 +150,8 @@ async def test_lifespan_opens_and_closes_engine_redis_and_arq_pool() -> None:
 
     with (
         patch("finance.core.app_factory.configure_logging") as mock_configure_logging,
+        patch("finance.core.app_factory.configure_telemetry") as mock_configure_telemetry,
+        patch("finance.core.app_factory.shutdown_telemetry") as mock_shutdown_telemetry,
         patch("finance.core.app_factory.init_db") as mock_init_db,
         patch("finance.core.app_factory.get_engine", return_value=fake_engine) as mock_get_engine,
         patch("finance.core.app_factory.redis.from_url", return_value=fake_redis) as mock_redis,
@@ -166,6 +168,7 @@ async def test_lifespan_opens_and_closes_engine_redis_and_arq_pool() -> None:
     ):
         async with app.router.lifespan_context(app):
             mock_configure_logging.assert_called_once()
+            mock_configure_telemetry.assert_called_once_with(settings=settings)
             mock_init_db.assert_called_once()
             mock_get_engine.assert_called_once()
             mock_redis.assert_called_once_with(
@@ -187,6 +190,7 @@ async def test_lifespan_opens_and_closes_engine_redis_and_arq_pool() -> None:
         mock_close_sessions.assert_awaited_once()
         fake_redis.aclose.assert_awaited_once()
         mock_close_db.assert_awaited_once()
+        mock_shutdown_telemetry.assert_called_once()
         assert app.state.engine is None
         assert app.state.redis is None
         assert app.state.arq_pool is None
@@ -205,6 +209,8 @@ async def test_lifespan_cleans_up_if_arq_pool_startup_fails() -> None:
 
     with (
         patch("finance.core.app_factory.configure_logging"),
+        patch("finance.core.app_factory.configure_telemetry"),
+        patch("finance.core.app_factory.shutdown_telemetry") as mock_shutdown_telemetry,
         patch("finance.core.app_factory.init_db"),
         patch("finance.core.app_factory.get_engine", return_value=fake_engine),
         patch("finance.core.app_factory.redis.from_url", return_value=fake_redis),
@@ -224,6 +230,7 @@ async def test_lifespan_cleans_up_if_arq_pool_startup_fails() -> None:
 
     fake_redis.aclose.assert_awaited_once()
     mock_close_db.assert_awaited_once()
+    mock_shutdown_telemetry.assert_called_once()
     assert app.state.engine is None
     assert app.state.redis is None
     assert app.state.arq_pool is None

@@ -4,6 +4,7 @@ import sys
 from typing import Any
 
 import structlog
+from opentelemetry import trace
 from structlog.types import EventDict, Processor
 
 from finance.core.config import get_settings
@@ -23,11 +24,21 @@ def _drop_sensitive_fields(_: Any, __: str, event_dict: EventDict) -> EventDict:
     return event_dict
 
 
+def _add_trace_context(_: Any, __: str, event_dict: EventDict) -> EventDict:
+    """Attach active OpenTelemetry trace_id and span_id to structured logs."""
+    span_ctx = trace.get_current_span().get_span_context()
+    if span_ctx.is_valid:
+        event_dict["trace_id"] = format(span_ctx.trace_id, "032x")
+        event_dict["span_id"] = format(span_ctx.span_id, "016x")
+    return event_dict
+
+
 def configure_logging() -> None:
     settings = get_settings()
 
     shared_processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,
+        _add_trace_context,
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         _drop_sensitive_fields,
