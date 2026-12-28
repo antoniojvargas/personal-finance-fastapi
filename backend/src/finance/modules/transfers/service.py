@@ -1,22 +1,73 @@
 from datetime import date
+from typing import Protocol
 from uuid import UUID
 
-from finance.core.errors import NotFound, ValidationError
+from finance.core.domain_rules import (
+    validate_transfer_accounts,
+    validate_transfer_amounts,
+    validate_transfer_category_kind,
+)
+from finance.core.errors import NotFound
 from finance.core.logging import get_logger
-from finance.modules.accounts.repository import AccountRepository
-from finance.modules.categories.repository import CategoryRepository
+from finance.modules.accounts.service import AccountLookupProtocol
+from finance.modules.categories.service import CategoryLookupProtocol
 from finance.modules.transactions.models import Transaction
-from finance.modules.transfers.repository import TransferRepository
 
 logger = get_logger(__name__)
+
+
+class TransferRepositoryProtocol(Protocol):
+    """Repository contract required by TransferService."""
+
+    async def create_transfer(
+        self,
+        user_id: UUID,
+        from_account_id: UUID,
+        to_account_id: UUID,
+        booked_on: date,
+        from_amount_minor: int,
+        to_amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        transfer_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> tuple[Transaction, Transaction]: ...
+
+    async def get_by_transfer_id(self, transfer_id: UUID, user_id: UUID) -> list[Transaction]: ...
+
+    async def list_transfers(
+        self,
+        user_id: UUID,
+        account_id: UUID | None = None,
+        category_id: UUID | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        q: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[tuple[Transaction, Transaction]], str | None]: ...
+
+    async def update_transfer(
+        self,
+        transfer_id: UUID,
+        user_id: UUID,
+        from_amount_minor: int | None = None,
+        to_amount_minor: int | None = None,
+        booked_on: date | None = None,
+        description: str | None = None,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> tuple[Transaction | None, Transaction | None]: ...
+
+    async def delete_transfer(self, transfer_id: UUID, user_id: UUID) -> bool: ...
 
 
 class TransferService:
     def __init__(
         self,
-        repository: TransferRepository,
-        account_repository: AccountRepository,
-        category_repository: CategoryRepository,
+        repository: TransferRepositoryProtocol,
+        account_repository: AccountLookupProtocol,
+        category_repository: CategoryLookupProtocol,
     ) -> None:
         self.repository = repository
         self.account_repository = account_repository
@@ -40,23 +91,19 @@ class TransferService:
         if not from_account or not to_account:
             raise NotFound("One or both accounts not found")
 
-        if from_account.id == to_account.id:
-            raise ValidationError("Cannot transfer to the same account")
-
-        # Validate amounts
-        if from_amount_minor >= 0:
-            raise ValidationError("from_amount_minor must be negative (money out)")
-        if to_amount_minor <= 0:
-            raise ValidationError("to_amount_minor must be positive (money in)")
+        validate_transfer_accounts(from_account.id, to_account.id)
+        validate_transfer_amounts(
+            from_amount_minor,
+            to_amount_minor,
+            include_direction_hint=True,
+        )
 
         # Validate category if provided
         if category_id:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            # For transfers, category kind should match the "from" side (expense)
-            if category.kind == "income":
-                raise ValidationError("Transfer category must be an expense category")
+            validate_transfer_category_kind(category.kind)
 
         from_txn, to_txn = await self.repository.create_transfer(
             user_id,
@@ -118,14 +165,9 @@ class TransferService:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            if category.kind == "income":
-                raise ValidationError("Transfer category must be an expense category")
+            validate_transfer_category_kind(category.kind)
 
-        # Validate amounts if provided
-        if from_amount_minor is not None and from_amount_minor >= 0:
-            raise ValidationError("from_amount_minor must be negative")
-        if to_amount_minor is not None and to_amount_minor <= 0:
-            raise ValidationError("to_amount_minor must be positive")
+        validate_transfer_amounts(from_amount_minor, to_amount_minor)
 
         from_txn, to_txn = await self.repository.update_transfer(
             transfer_id,

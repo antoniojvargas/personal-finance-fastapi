@@ -1,13 +1,7 @@
-from fastapi import APIRouter, Cookie, Depends, Request, Response, status
+from fastapi import APIRouter, Cookie, Request, Response, status
 
 from finance.core.cookies import clear_session_cookie, set_session_cookie
-from finance.core.deps import (
-    ClockDep,
-    CurrentUser,
-    MailerDep,
-    SessionDep,
-    SessionManagerDep,
-)
+from finance.core.deps import AuthServiceDep, CurrentUser
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.core.ratelimit import rate_limit_magic_link
@@ -19,9 +13,6 @@ from finance.modules.auth.schemas import (
     VerifyRequest,
     VerifyResponse,
 )
-from finance.modules.auth.service import AuthService
-from finance.modules.categories.repository import CategoryRepository
-from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
 
@@ -32,29 +23,11 @@ router = APIRouter(
 )
 
 
-def get_auth_service(
-    session: SessionDep,
-    mailer: MailerDep,
-    session_manager: SessionManagerDep,
-    clock: ClockDep,
-) -> AuthService:
-    from finance.modules.auth.repository import AuthRepository
-
-    category_service = CategoryService(CategoryRepository(session))
-    return AuthService(
-        AuthRepository(session, clock=clock),
-        mailer,
-        session_manager,
-        category_service,
-        clock=clock,
-    )
-
-
 @router.post("/magic-link", response_model=MagicLinkResponse, status_code=status.HTTP_202_ACCEPTED)
 async def request_magic_link(
     request: Request,
     body: MagicLinkRequest,
-    auth_service: AuthService = Depends(get_auth_service),
+    auth_service: AuthServiceDep,
 ) -> MagicLinkResponse:
     # Rate limiting: 5/hr per email, 20/hr per IP
     await rate_limit_magic_link(request, body.email)
@@ -67,7 +40,7 @@ async def request_magic_link(
 async def verify_magic_link(
     request: VerifyRequest,
     response: Response,
-    auth_service: AuthService = Depends(get_auth_service),
+    auth_service: AuthServiceDep,
 ) -> VerifyResponse:
     user_id, session_id = await auth_service.verify_magic_link(request.token)
 
@@ -93,8 +66,8 @@ async def get_me(user: CurrentUser) -> MeResponse:
 @router.post("/logout", response_model=LogoutResponse)
 async def logout(
     response: Response,
+    auth_service: AuthServiceDep,
     session: str | None = Cookie(default=None, alias="session"),
-    auth_service: AuthService = Depends(get_auth_service),
 ) -> LogoutResponse:
     if session:
         await auth_service.logout(session)
@@ -107,7 +80,7 @@ async def logout(
 async def logout_all(
     response: Response,
     user: CurrentUser,
-    auth_service: AuthService = Depends(get_auth_service),
+    auth_service: AuthServiceDep,
 ) -> LogoutResponse:
     await auth_service.logout_all(user.id)
 

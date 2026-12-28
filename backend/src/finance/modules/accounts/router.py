@@ -1,8 +1,8 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 
-from finance.core.deps import ClockDep, CurrentUser, SessionDep
+from finance.core.deps import AccountServiceDep, CurrentUser
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.modules.accounts.schemas import (
@@ -11,7 +11,6 @@ from finance.modules.accounts.schemas import (
     AccountOut,
     AccountUpdate,
 )
-from finance.modules.accounts.service import AccountService
 
 logger = get_logger(__name__)
 
@@ -22,20 +21,11 @@ router = APIRouter(
 )
 
 
-def get_account_service(
-    session: SessionDep,
-    clock: ClockDep,
-) -> AccountService:
-    from finance.modules.accounts.repository import AccountRepository
-
-    return AccountService(AccountRepository(session, clock=clock))
-
-
 @router.post("", response_model=AccountOut, status_code=status.HTTP_201_CREATED)
 async def create_account(
     data: AccountCreate,
     user: CurrentUser,
-    service: AccountService = Depends(get_account_service),
+    service: AccountServiceDep,
 ) -> AccountOut:
     account = await service.create_account(
         user.id, data.name, data.type, data.currency, data.opening_balance_minor
@@ -58,10 +48,10 @@ async def create_account(
 @router.get("", response_model=AccountListResponse)
 async def list_accounts(
     user: CurrentUser,
+    service: AccountServiceDep,
     include_archived: bool = Query(False),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    service: AccountService = Depends(get_account_service),
 ) -> AccountListResponse:
     accounts_with_balances, next_cursor = await service.list_accounts_paginated(
         user.id, include_archived, cursor, limit
@@ -89,7 +79,7 @@ async def list_accounts(
 async def get_account(
     account_id: UUID,
     user: CurrentUser,
-    service: AccountService = Depends(get_account_service),
+    service: AccountServiceDep,
 ) -> AccountOut:
     account, balance = await service.get_account(account_id, user.id)
     return AccountOut(
@@ -111,7 +101,7 @@ async def update_account(
     account_id: UUID,
     data: AccountUpdate,
     user: CurrentUser,
-    service: AccountService = Depends(get_account_service),
+    service: AccountServiceDep,
 ) -> AccountOut:
     account, balance = await service.update_account(
         account_id,
@@ -139,7 +129,7 @@ async def update_account(
 async def archive_account(
     account_id: UUID,
     user: CurrentUser,
-    service: AccountService = Depends(get_account_service),
+    service: AccountServiceDep,
 ) -> None:
     await service.archive_account(account_id, user.id)
 
@@ -148,6 +138,6 @@ async def archive_account(
 async def delete_account(
     account_id: UUID,
     user: CurrentUser,
-    service: AccountService = Depends(get_account_service),
+    service: AccountServiceDep,
 ) -> None:
     await service.delete_account(account_id, user.id)

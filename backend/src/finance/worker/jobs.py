@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
+from finance.core.domain_rules import normalize_description
 from finance.core.logging import get_logger
 from finance.core.money import Money
 from finance.modules.accounts.models import Account
@@ -177,18 +178,6 @@ def parse_date(date_str: str) -> date:
             continue
 
     raise ValueError(f"Invalid date format: {date_str}")
-
-
-_WHITESPACE_RE = re.compile(r"\s+")
-
-
-def normalize_description(description: str) -> str:
-    """Normalize description for hash calculation.
-
-    Lowercases, strips whitespace, collapses multiple spaces.
-    """
-    normalized = description.lower().strip()
-    return _WHITESPACE_RE.sub(" ", normalized)
 
 
 def compute_import_hash(

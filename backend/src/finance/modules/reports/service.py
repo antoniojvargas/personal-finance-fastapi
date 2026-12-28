@@ -3,17 +3,40 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Protocol
 from uuid import UUID
 
 from finance.core.errors import ValidationError
 from finance.core.logging import get_logger
-from finance.modules.reports.repository import ReportsRepository
 
 logger = get_logger(__name__)
 
 
+class ReportsRepositoryProtocol(Protocol):
+    """Repository contract required by ReportsService."""
+
+    async def get_spending_report(
+        self,
+        user_id: UUID,
+        from_date: date,
+        to_date: date,
+        group_by: str,
+        currency: str | None = None,
+        user_tz: str = "UTC",
+    ) -> list[dict]: ...
+
+    async def get_cashflow_report(
+        self,
+        user_id: UUID,
+        months: int,
+        currency: str | None = None,
+        reference_date: date | None = None,
+        user_tz: str = "UTC",
+    ) -> list[dict]: ...
+
+
 class ReportsService:
-    def __init__(self, repository: ReportsRepository) -> None:
+    def __init__(self, repository: ReportsRepositoryProtocol) -> None:
         self.repository = repository
 
     async def get_spending_report(

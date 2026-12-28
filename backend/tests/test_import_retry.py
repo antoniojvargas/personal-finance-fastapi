@@ -17,6 +17,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import func, select
 
+from finance.core.domain_rules import normalize_description
 from finance.core.mail import InMemoryMailer
 from finance.modules.transactions.models import Transaction
 from finance.worker import jobs as worker_jobs
@@ -78,7 +79,7 @@ async def _seed_existing_transactions(
     async with session_factory() as session:
         for idx in indices:
             booked_on, amount_minor, description = rows[idx]
-            norm_desc = worker_jobs.normalize_description(description)
+            norm_desc = normalize_description(description)
             import_hash = worker_jobs.compute_import_hash(
                 booked_on, amount_minor, norm_desc, ordinal=1
             )

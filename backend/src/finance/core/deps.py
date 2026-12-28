@@ -17,7 +17,23 @@ from finance.core.events import EventPublisher, NoOpEventPublisher
 from finance.core.mail import Mailer, create_mailer
 from finance.core.sessions import SessionManager, get_session_manager
 from finance.db.engine import get_session
+from finance.modules.accounts.repository import AccountRepository
+from finance.modules.accounts.service import AccountService
 from finance.modules.auth.models import User
+from finance.modules.auth.repository import AuthRepository
+from finance.modules.auth.service import AuthService
+from finance.modules.budgets.repository import BudgetRepository
+from finance.modules.budgets.service import BudgetService
+from finance.modules.categories.repository import CategoryRepository
+from finance.modules.categories.service import CategoryService
+from finance.modules.imports.repository import ImportRepository
+from finance.modules.imports.service import ImportService
+from finance.modules.reports.repository import ReportsRepository
+from finance.modules.reports.service import ReportsService
+from finance.modules.transactions.repository import TransactionRepository
+from finance.modules.transactions.service import TransactionService
+from finance.modules.transfers.repository import TransferRepository
+from finance.modules.transfers.service import TransferService
 
 
 def get_settings_dep(conn: HTTPConnection) -> Settings:
@@ -93,19 +109,165 @@ async def get_current_user(
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
+
+# Repository dependencies
+def get_account_repository(session: SessionDep, clock: ClockDep) -> AccountRepository:
+    return AccountRepository(session, clock=clock)
+
+
+def get_auth_repository(session: SessionDep, clock: ClockDep) -> AuthRepository:
+    return AuthRepository(session, clock=clock)
+
+
+def get_budget_repository(session: SessionDep) -> BudgetRepository:
+    return BudgetRepository(session)
+
+
+def get_category_repository(session: SessionDep) -> CategoryRepository:
+    return CategoryRepository(session)
+
+
+def get_import_repository(session: SessionDep) -> ImportRepository:
+    return ImportRepository(session)
+
+
+def get_reports_repository(session: SessionDep, clock: ClockDep) -> ReportsRepository:
+    return ReportsRepository(session, clock=clock)
+
+
+def get_transaction_repository(session: SessionDep) -> TransactionRepository:
+    return TransactionRepository(session)
+
+
+def get_transfer_repository(session: SessionDep) -> TransferRepository:
+    return TransferRepository(session)
+
+
+AccountRepoDep = Annotated[AccountRepository, Depends(get_account_repository)]
+AuthRepoDep = Annotated[AuthRepository, Depends(get_auth_repository)]
+BudgetRepoDep = Annotated[BudgetRepository, Depends(get_budget_repository)]
+CategoryRepoDep = Annotated[CategoryRepository, Depends(get_category_repository)]
+ImportRepoDep = Annotated[ImportRepository, Depends(get_import_repository)]
+ReportsRepoDep = Annotated[ReportsRepository, Depends(get_reports_repository)]
+TransactionRepoDep = Annotated[TransactionRepository, Depends(get_transaction_repository)]
+TransferRepoDep = Annotated[TransferRepository, Depends(get_transfer_repository)]
+
+
+# Service dependencies
+def get_category_service(repository: CategoryRepoDep) -> CategoryService:
+    return CategoryService(repository)
+
+
+CategoryServiceDep = Annotated[CategoryService, Depends(get_category_service)]
+
+
+def get_account_service(repository: AccountRepoDep) -> AccountService:
+    return AccountService(repository)
+
+
+def get_auth_service(
+    repository: AuthRepoDep,
+    mailer: MailerDep,
+    session_manager: SessionManagerDep,
+    category_service: CategoryServiceDep,
+    clock: ClockDep,
+) -> AuthService:
+    return AuthService(repository, mailer, session_manager, category_service, clock=clock)
+
+
+def get_budget_service(
+    repository: BudgetRepoDep,
+    category_repository: CategoryRepoDep,
+) -> BudgetService:
+    return BudgetService(repository, category_repository)
+
+
+def get_import_service(
+    repository: ImportRepoDep,
+    account_repository: AccountRepoDep,
+) -> ImportService:
+    return ImportService(repository, account_repository)
+
+
+def get_reports_service(repository: ReportsRepoDep) -> ReportsService:
+    return ReportsService(repository)
+
+
+def get_transaction_service(
+    repository: TransactionRepoDep,
+    account_repository: AccountRepoDep,
+    category_repository: CategoryRepoDep,
+    event_publisher: EventPublisherDep,
+) -> TransactionService:
+    return TransactionService(
+        repository,
+        account_repository,
+        category_repository,
+        event_publisher=event_publisher,
+    )
+
+
+def get_transfer_service(
+    repository: TransferRepoDep,
+    account_repository: AccountRepoDep,
+    category_repository: CategoryRepoDep,
+) -> TransferService:
+    return TransferService(repository, account_repository, category_repository)
+
+
+AccountServiceDep = Annotated[AccountService, Depends(get_account_service)]
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+BudgetServiceDep = Annotated[BudgetService, Depends(get_budget_service)]
+ImportServiceDep = Annotated[ImportService, Depends(get_import_service)]
+ReportsServiceDep = Annotated[ReportsService, Depends(get_reports_service)]
+TransactionServiceDep = Annotated[TransactionService, Depends(get_transaction_service)]
+TransferServiceDep = Annotated[TransferService, Depends(get_transfer_service)]
+
 __all__ = [
+    "AccountRepoDep",
+    "AccountServiceDep",
     "ArqPoolDep",
+    "AuthRepoDep",
+    "AuthServiceDep",
+    "BudgetRepoDep",
+    "BudgetServiceDep",
+    "CategoryRepoDep",
+    "CategoryServiceDep",
     "ClockDep",
     "CurrentUser",
     "EventPublisherDep",
+    "ImportRepoDep",
+    "ImportServiceDep",
     "MailerDep",
     "RedisDep",
+    "ReportsRepoDep",
+    "ReportsServiceDep",
     "SessionDep",
     "SessionManagerDep",
     "SettingsDep",
+    "TransactionRepoDep",
+    "TransactionServiceDep",
+    "TransferRepoDep",
+    "TransferServiceDep",
+    "get_account_repository",
+    "get_account_service",
     "get_arq_pool_dep",
+    "get_auth_repository",
+    "get_auth_service",
+    "get_budget_repository",
+    "get_budget_service",
+    "get_category_repository",
+    "get_category_service",
     "get_current_user",
     "get_event_publisher_dep",
+    "get_import_repository",
+    "get_import_service",
     "get_redis_dep",
+    "get_reports_repository",
+    "get_reports_service",
     "get_settings_dep",
+    "get_transaction_repository",
+    "get_transaction_service",
+    "get_transfer_repository",
+    "get_transfer_service",
 ]

@@ -1,9 +1,9 @@
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 
-from finance.core.deps import CurrentUser, SessionDep
+from finance.core.deps import CurrentUser, TransferServiceDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.modules.transactions.models import Transaction
@@ -14,7 +14,6 @@ from finance.modules.transfers.schemas import (
     TransferTransactionOut,
     TransferUpdate,
 )
-from finance.modules.transfers.service import TransferService
 
 logger = get_logger(__name__)
 
@@ -23,18 +22,6 @@ router = APIRouter(
     tags=["transfers"],
     generate_unique_id_function=generate_unique_operation_id,
 )
-
-
-def get_transfer_service(session: SessionDep) -> TransferService:
-    from finance.modules.accounts.repository import AccountRepository
-    from finance.modules.categories.repository import CategoryRepository
-    from finance.modules.transfers.repository import TransferRepository
-
-    return TransferService(
-        TransferRepository(session),
-        AccountRepository(session),
-        CategoryRepository(session),
-    )
 
 
 def _transfer_to_out(from_txn: Transaction, to_txn: Transaction) -> TransferOut:
@@ -69,7 +56,7 @@ def _transfer_to_out(from_txn: Transaction, to_txn: Transaction) -> TransferOut:
 async def create_transfer(
     data: TransferCreate,
     user: CurrentUser,
-    service: TransferService = Depends(get_transfer_service),
+    service: TransferServiceDep,
 ) -> TransferOut:
     booked_on = date.fromisoformat(data.booked_on)
     from_txn, to_txn = await service.create_transfer(
@@ -89,6 +76,7 @@ async def create_transfer(
 @router.get("", response_model=TransferListResponse)
 async def list_transfers(
     user: CurrentUser,
+    service: TransferServiceDep,
     account_id: UUID | None = Query(None),
     category_id: UUID | None = Query(None),
     from_date: str | None = Query(None),
@@ -96,7 +84,6 @@ async def list_transfers(
     q: str | None = Query(None),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    service: TransferService = Depends(get_transfer_service),
 ) -> TransferListResponse:
     from_date_obj = date.fromisoformat(from_date) if from_date else None
     to_date_obj = date.fromisoformat(to_date) if to_date else None
@@ -120,7 +107,7 @@ async def list_transfers(
 async def get_transfer(
     transfer_id: UUID,
     user: CurrentUser,
-    service: TransferService = Depends(get_transfer_service),
+    service: TransferServiceDep,
 ) -> TransferOut:
     from_txn, to_txn = await service.get_transfer(transfer_id, user.id)
     return _transfer_to_out(from_txn, to_txn)
@@ -131,7 +118,7 @@ async def update_transfer(
     transfer_id: UUID,
     data: TransferUpdate,
     user: CurrentUser,
-    service: TransferService = Depends(get_transfer_service),
+    service: TransferServiceDep,
 ) -> TransferOut:
     booked_on = date.fromisoformat(data.booked_on) if data.booked_on else None
     from_txn, to_txn = await service.update_transfer(
@@ -151,6 +138,6 @@ async def update_transfer(
 async def delete_transfer(
     transfer_id: UUID,
     user: CurrentUser,
-    service: TransferService = Depends(get_transfer_service),
+    service: TransferServiceDep,
 ) -> None:
     await service.delete_transfer(transfer_id, user.id)

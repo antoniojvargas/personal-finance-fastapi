@@ -2,9 +2,9 @@
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
-from finance.core.deps import ClockDep, CurrentUser, SessionDep
+from finance.core.deps import CurrentUser, ReportsServiceDep
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.modules.reports.schemas import (
@@ -13,7 +13,6 @@ from finance.modules.reports.schemas import (
     SpendingReportItem,
     SpendingReportResponse,
 )
-from finance.modules.reports.service import ReportsService
 
 logger = get_logger(__name__)
 
@@ -24,23 +23,14 @@ router = APIRouter(
 )
 
 
-def get_reports_service(
-    session: SessionDep,
-    clock: ClockDep,
-) -> ReportsService:
-    from finance.modules.reports.repository import ReportsRepository
-
-    return ReportsService(ReportsRepository(session, clock=clock))
-
-
 @router.get("/spending", response_model=SpendingReportResponse)
 async def get_spending_report(
     user: CurrentUser,
+    service: ReportsServiceDep,
     from_: str = Query(..., alias="from", description="Start date (YYYY-MM-DD)"),
     to: str = Query(..., alias="to", description="End date (YYYY-MM-DD)"),
     group_by: str = Query("category", pattern="^(category|month)$"),
     currency: str | None = Query(None, pattern="^[A-Z]{3}$"),
-    service: ReportsService = Depends(get_reports_service),
 ) -> SpendingReportResponse:
     """
     Get spending report grouped by category or month.
@@ -77,12 +67,12 @@ async def get_spending_report(
 @router.get("/cashflow", response_model=CashflowReportResponse)
 async def get_cashflow_report(
     user: CurrentUser,
+    service: ReportsServiceDep,
     months: int = Query(12, ge=1, le=60, description="Number of months to include"),
     currency: str | None = Query(None, pattern="^[A-Z]{3}$", description="ISO 4217 currency code"),
     reference_date: str | None = Query(
         None, description="Reference date for month calculation (YYYY-MM-DD, for testing)"
     ),
-    service: ReportsService = Depends(get_reports_service),
 ) -> CashflowReportResponse:
     """
     Get cashflow report for the last N months.

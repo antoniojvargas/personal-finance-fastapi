@@ -1,8 +1,14 @@
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
-from finance.core.errors import NotFound, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from finance.core.domain_rules import (
+    validate_amount_sign_for_category,
+    validate_transfer_accounts,
+)
+from finance.core.errors import NotFound
 from finance.core.events import (
     EventPublisher,
     NoOpEventPublisher,
@@ -10,9 +16,8 @@ from finance.core.events import (
     enqueue_outbox_event,
 )
 from finance.core.logging import get_logger
-from finance.modules.accounts.repository import AccountRepository
-from finance.modules.categories.repository import CategoryRepository
-from finance.modules.transactions.repository import TransactionRepository
+from finance.modules.accounts.service import AccountLookupProtocol
+from finance.modules.categories.service import CategoryLookupProtocol
 
 if TYPE_CHECKING:
     from finance.modules.transactions.models import Transaction
@@ -20,12 +25,73 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+class TransactionRepositoryProtocol(Protocol):
+    """Repository contract required by TransactionService."""
+
+    session: AsyncSession
+
+    async def create(
+        self,
+        user_id: UUID,
+        account_id: UUID,
+        booked_on: date,
+        amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        transfer_id: UUID | None = None,
+        import_hash: str | None = None,
+        notes: str | None = None,
+    ) -> "Transaction": ...
+
+    async def create_transfer_pair(
+        self,
+        user_id: UUID,
+        from_account_id: UUID,
+        to_account_id: UUID,
+        booked_on: date,
+        from_amount_minor: int,
+        to_amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        transfer_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> tuple["Transaction", "Transaction"]: ...
+
+    async def get_by_id(self, txn_id: UUID, user_id: UUID) -> "Transaction | None": ...
+
+    async def list_transactions(
+        self,
+        user_id: UUID,
+        account_id: UUID | None = None,
+        category_id: UUID | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        q: str | None = None,
+        uncategorized: bool | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list["Transaction"], str | None]: ...
+
+    async def update(
+        self,
+        txn_id: UUID,
+        user_id: UUID,
+        booked_on: date | None = None,
+        amount_minor: int | None = None,
+        description: str | None = None,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> "Transaction | None": ...
+
+    async def delete(self, txn_id: UUID, user_id: UUID) -> bool: ...
+
+
 class TransactionService:
     def __init__(
         self,
-        repository: TransactionRepository,
-        account_repository: AccountRepository,
-        category_repository: CategoryRepository,
+        repository: TransactionRepositoryProtocol,
+        account_repository: AccountLookupProtocol,
+        category_repository: CategoryLookupProtocol,
         event_publisher: EventPublisher | None = None,
     ) -> None:
         self.repository = repository
@@ -54,11 +120,7 @@ class TransactionService:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            # Validate category kind matches amount sign
-            if category.kind == "expense" and amount_minor > 0:
-                raise ValidationError("Expense category cannot have positive amount")
-            if category.kind == "income" and amount_minor < 0:
-                raise ValidationError("Income category cannot have negative amount")
+            validate_amount_sign_for_category(category.kind, amount_minor)
 
         txn = await self.repository.create(
             user_id,
@@ -110,8 +172,7 @@ class TransactionService:
         if not from_account or not to_account:
             raise NotFound("One or both accounts not found")
 
-        if from_account.id == to_account.id:
-            raise ValidationError("Cannot transfer to the same account")
+        validate_transfer_accounts(from_account.id, to_account.id)
 
         # Validate category if provided
         if category_id:
@@ -184,10 +245,7 @@ class TransactionService:
             effective_amount = (
                 amount_minor if amount_minor is not None else current_txn.amount_minor
             )
-            if category.kind == "expense" and effective_amount > 0:
-                raise ValidationError("Expense category cannot have positive amount")
-            if category.kind == "income" and effective_amount < 0:
-                raise ValidationError("Income category cannot have negative amount")
+            validate_amount_sign_for_category(category.kind, effective_amount)
 
         txn = await self.repository.update(
             txn_id, user_id, booked_on, amount_minor, description, category_id, notes
