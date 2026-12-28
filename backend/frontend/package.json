@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "generate:types": "openapi-typescript ../openapi.json -o src/api/types.ts",
+    "generate:realtime-types": "json2ts -i ../realtime.schema.json -o src/realtime/types.ts --no-additionalProperties --bannerComment \"/** Generated from backend/realtime.schema.json. Do not edit manually. */\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
@@ -53,6 +54,7 @@
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.15.0",
     "jsdom": "^29.1.1",
+    "json-schema-to-typescript": "^17.0.2",
     "msw": "^3.0.11",
     "openapi-fetch": "^0.17.0",
     "openapi-typescript": "^7.13.0",
