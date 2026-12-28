@@ -56,8 +56,7 @@ async def get_redis_client() -> redis.Redis:
         settings = get_settings()
         _redis_client = redis.from_url(  # type: ignore[no-untyped-call]
             settings.resolved_redis_url,
-            encoding="utf-8",
-            decode_responses=True,
+            **settings.redis_pool_kwargs(pubsub=True),
         )
     return _redis_client
 

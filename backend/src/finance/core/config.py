@@ -28,6 +28,14 @@ def _get_env_int(key: str, default: int) -> int:
     return int(value)
 
 
+def _get_env_float(key: str, default: float) -> float:
+    """Get environment variable as float with default."""
+    value = os.environ.get(key)
+    if value is None:
+        return default
+    return float(value)
+
+
 class Settings(BaseModel):
     # App
     app_env: str = Field(default="development")
@@ -37,9 +45,25 @@ class Settings(BaseModel):
     database_url: str
     database_url_file: str | None = None
 
+    # Database connection pool (per process).
+    # Sizing: with UVICORN_WORKERS=2 + 1 arq worker, peak is
+    # 3 * (db_pool_size + db_max_overflow) = 45 connections, leaving headroom
+    # under PostgreSQL's default max_connections=100 (including rolling deploys).
+    db_pool_size: int = Field(default=5)
+    db_max_overflow: int = Field(default=10)
+    db_pool_timeout_seconds: int = Field(default=30)
+    db_pool_recycle_seconds: int = Field(default=1800)
+
     # Redis
     redis_url: str
     redis_url_file: str | None = None
+
+    # Redis connection pool (per client/process).
+    # Pub/Sub subscriber clients omit socket_timeout so idle listeners do not
+    # time out while waiting for messages; command/publisher clients set both.
+    redis_max_connections: int = Field(default=20)
+    redis_socket_connect_timeout_seconds: float = Field(default=5.0)
+    redis_socket_timeout_seconds: float = Field(default=5.0)
 
     # Security
     secret_key: str
@@ -92,6 +116,33 @@ class Settings(BaseModel):
     def is_development(self) -> bool:
         return self.app_env == "development"
 
+    def sqlalchemy_pool_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for SQLAlchemy async engine connection pooling."""
+        return {
+            "pool_pre_ping": True,
+            "pool_size": self.db_pool_size,
+            "max_overflow": self.db_max_overflow,
+            "pool_timeout": self.db_pool_timeout_seconds,
+            "pool_recycle": self.db_pool_recycle_seconds,
+        }
+
+    def redis_pool_kwargs(self, *, pubsub: bool = False) -> dict[str, Any]:
+        """Keyword arguments for redis.asyncio.from_url connection pooling.
+
+        Pub/Sub subscriber clients omit socket_timeout so idle listeners do not
+        raise TimeoutError while waiting for published messages.
+        """
+        kwargs: dict[str, Any] = {
+            "encoding": "utf-8",
+            "decode_responses": True,
+            "max_connections": self.redis_max_connections,
+            "socket_connect_timeout": self.redis_socket_connect_timeout_seconds,
+            "health_check_interval": 30,
+        }
+        if not pubsub:
+            kwargs["socket_timeout"] = self.redis_socket_timeout_seconds
+        return kwargs
+
 
 def _load_raw_settings() -> dict[str, Any]:
     """Load raw settings from environment variables."""
@@ -100,8 +151,17 @@ def _load_raw_settings() -> dict[str, Any]:
         "log_level": _get_env("LOG_LEVEL", "INFO"),
         "database_url": _get_env("DATABASE_URL"),
         "database_url_file": _get_env("DATABASE_URL_FILE"),
+        "db_pool_size": _get_env_int("DB_POOL_SIZE", 5),
+        "db_max_overflow": _get_env_int("DB_MAX_OVERFLOW", 10),
+        "db_pool_timeout_seconds": _get_env_int("DB_POOL_TIMEOUT_SECONDS", 30),
+        "db_pool_recycle_seconds": _get_env_int("DB_POOL_RECYCLE_SECONDS", 1800),
         "redis_url": _get_env("REDIS_URL"),
         "redis_url_file": _get_env("REDIS_URL_FILE"),
+        "redis_max_connections": _get_env_int("REDIS_MAX_CONNECTIONS", 20),
+        "redis_socket_connect_timeout_seconds": _get_env_float(
+            "REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS", 5.0
+        ),
+        "redis_socket_timeout_seconds": _get_env_float("REDIS_SOCKET_TIMEOUT_SECONDS", 5.0),
         "secret_key": _get_env("SECRET_KEY"),
         "secret_key_file": _get_env("SECRET_KEY_FILE"),
         "smtp_host": _get_env("SMTP_HOST"),
@@ -164,6 +224,20 @@ def _validate_constraints(data: dict[str, Any]) -> None:
         raise ValueError("SECRET_KEY must be at least 32 characters")
     if data.get("app_env") not in ("development", "staging", "production", "test"):
         raise ValueError("APP_ENV must be one of: development, staging, production, test")
+    if data.get("db_pool_size", 5) < 1:
+        raise ValueError("DB_POOL_SIZE must be at least 1")
+    if data.get("db_max_overflow", 10) < 0:
+        raise ValueError("DB_MAX_OVERFLOW must be at least 0")
+    if data.get("db_pool_timeout_seconds", 30) < 1:
+        raise ValueError("DB_POOL_TIMEOUT_SECONDS must be at least 1")
+    if data.get("db_pool_recycle_seconds", 1800) < -1:
+        raise ValueError("DB_POOL_RECYCLE_SECONDS must be -1 or non-negative")
+    if data.get("redis_max_connections", 20) < 1:
+        raise ValueError("REDIS_MAX_CONNECTIONS must be at least 1")
+    if data.get("redis_socket_connect_timeout_seconds", 5.0) <= 0:
+        raise ValueError("REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS must be greater than 0")
+    if data.get("redis_socket_timeout_seconds", 5.0) <= 0:
+        raise ValueError("REDIS_SOCKET_TIMEOUT_SECONDS must be greater than 0")
 
 
 def _load_settings_from_env() -> dict[str, Any]:

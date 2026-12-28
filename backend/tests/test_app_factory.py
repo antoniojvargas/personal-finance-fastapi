@@ -170,8 +170,7 @@ async def test_lifespan_opens_and_closes_engine_redis_and_arq_pool() -> None:
             mock_get_engine.assert_called_once()
             mock_redis.assert_called_once_with(
                 settings.resolved_redis_url,
-                encoding="utf-8",
-                decode_responses=True,
+                **settings.redis_pool_kwargs(pubsub=True),
             )
             mock_create_pool.assert_awaited_once()
             assert app.state.engine is fake_engine

@@ -42,7 +42,10 @@ async def get_redis_client() -> redis.Redis:
     global _redis_client
     if _redis_client is None:
         settings = get_settings()
-        _redis_client = redis.from_url(settings.resolved_redis_url, decode_responses=True)  # type: ignore[no-untyped-call]
+        _redis_client = redis.from_url(  # type: ignore[no-untyped-call]
+            settings.resolved_redis_url,
+            **settings.redis_pool_kwargs(),
+        )
     return _redis_client
 
 
@@ -64,7 +67,10 @@ async def get_worker_engine() -> async_sessionmaker[AsyncSession]:
     global _engine, _session_factory
     if _engine is None:
         settings = get_settings()
-        _engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+        _engine = create_async_engine(
+            settings.resolved_database_url,
+            **settings.sqlalchemy_pool_kwargs(),
+        )
         _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
     return _session_factory
 

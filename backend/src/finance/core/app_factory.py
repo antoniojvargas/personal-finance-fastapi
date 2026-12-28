@@ -174,10 +174,10 @@ def _build_lifespan(
             init_db()
             app.state.engine = get_engine()
 
+            # Shared with WebSocket Pub/Sub via RedisDep; omit socket_timeout.
             redis_client = redis.from_url(  # type: ignore[no-untyped-call]
                 settings.resolved_redis_url,
-                encoding="utf-8",
-                decode_responses=True,
+                **settings.redis_pool_kwargs(pubsub=True),
             )
             app.state.redis = redis_client
 

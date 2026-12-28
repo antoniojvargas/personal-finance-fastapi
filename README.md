@@ -311,7 +311,14 @@ Ver `.env.example` (desarrollo) y `.env.production.example` (producción, sin se
 | `POSTGRES_PASSWORD` | Compose (dev/prod) | — | `POSTGRES_PASSWORD_FILE` | Contraseña del contenedor PostgreSQL |
 | `POSTGRES_DB` | Compose | — | — | Nombre de la base de datos |
 | `DATABASE_URL` | Sí | — | `DATABASE_URL_FILE` | DSN async de PostgreSQL (`postgresql+asyncpg://...`) |
+| `DB_POOL_SIZE` | No | `5` | — | Conexiones persistentes de SQLAlchemy por proceso (`2` workers + `1` arq = `15` persistentes) |
+| `DB_MAX_OVERFLOW` | No | `10` | — | Conexiones temporales extra por proceso (pico `3 × (5 + 10) = 45` bajo `max_connections=100`) |
+| `DB_POOL_TIMEOUT_SECONDS` | No | `30` | — | Segundos de espera antes de fallar si el pool de BD está agotado |
+| `DB_POOL_RECYCLE_SECONDS` | No | `1800` | — | Segundos tras los que se recicla una conexión inactiva (`-1` desactiva el reciclado) |
 | `REDIS_URL` | Sí | — | `REDIS_URL_FILE` | URL de conexión a Redis (sesiones, colas, Pub/Sub) |
+| `REDIS_MAX_CONNECTIONS` | No | `20` | — | Máximo de conexiones por pool/cliente Redis |
+| `REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS` | No | `5` | — | Timeout (s) al abrir conexión TCP con Redis |
+| `REDIS_SOCKET_TIMEOUT_SECONDS` | No | `5` | — | Timeout (s) de lectura/escritura en clientes de comandos Redis (omitido en Pub/Sub) |
 | `SECRET_KEY` | Sí | — | `SECRET_KEY_FILE` | Clave secreta de la app (mínimo 32 caracteres) |
 | `SMTP_HOST` | Sí | — | — | Servidor SMTP (`mailpit` en dev/e2e) |
 | `SMTP_PORT` | No | `587` | — | Puerto SMTP (`1025` en Mailpit) |
