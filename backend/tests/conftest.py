@@ -783,6 +783,7 @@ async def reset_global_clients() -> AsyncGenerator[None, None]:
     """Close global Redis/DB clients created per event loop in worker/modules."""
     yield
     from finance.core.event_publisher import close_event_publisher
+    from finance.db.engine import close_db
     from finance.modules.websocket.router import close_redis_client as close_ws_redis
     from finance.worker.jobs import close_redis_client, close_worker_engine
 
@@ -790,6 +791,7 @@ async def reset_global_clients() -> AsyncGenerator[None, None]:
     await close_worker_engine()
     await close_ws_redis()
     await close_event_publisher()
+    await close_db()
 
 
 @pytest.fixture

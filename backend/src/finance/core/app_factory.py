@@ -15,7 +15,7 @@ from fastapi.routing import APIRoute
 from finance.core.config import Settings, get_settings
 from finance.core.errors import register_error_handlers
 from finance.core.event_publisher import close_event_publisher
-from finance.core.health import HealthStatus, health_check
+from finance.core.health import HealthStatus, health_check, liveness_check, readiness_check
 from finance.core.logging import configure_logging, get_logger
 from finance.core.middleware import (
     add_access_log_middleware,
@@ -272,6 +272,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/health")
     async def health() -> Response:
         result = await health_check()
+        status_code = 200 if result.status == HealthStatus.HEALTHY else 503
+
+        return Response(
+            content=result.model_dump_json(),
+            status_code=status_code,
+            media_type="application/json",
+        )
+
+    @app.get("/api/health/live")
+    async def health_live() -> Response:
+        result = liveness_check()
+        return Response(
+            content=result.model_dump_json(),
+            status_code=200,
+            media_type="application/json",
+        )
+
+    @app.get("/api/health/ready")
+    async def health_ready() -> Response:
+        result = await readiness_check()
         status_code = 200 if result.status == HealthStatus.HEALTHY else 503
 
         return Response(

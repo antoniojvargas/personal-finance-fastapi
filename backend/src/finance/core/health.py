@@ -2,7 +2,7 @@ import asyncio
 import time
 from collections.abc import Coroutine
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 import redis.asyncio as redis
 from pydantic import BaseModel, Field
@@ -34,7 +34,15 @@ class HealthCheckResult(BaseModel):
     timestamp: float = Field(default_factory=time.time)
 
 
+class LivenessResult(BaseModel):
+    status: Literal["alive"] = "alive"
+    timestamp: float = Field(default_factory=time.time)
+
+
 HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
+WORKER_HEARTBEAT_KEY = "worker:heartbeat"
+WORKER_HEARTBEAT_INTERVAL_SECONDS = 30
+WORKER_HEARTBEAT_TTL_SECONDS = 90
 
 
 async def _run_check_with_timeout(
@@ -121,6 +129,78 @@ async def health_check() -> HealthCheckResult:
         if dep.status == HealthStatus.UNHEALTHY:
             overall_status = HealthStatus.UNHEALTHY
             logger.warning("health_check_failed", dependency=dep.name, error=dep.error)
+
+    return HealthCheckResult(
+        status=overall_status,
+        dependencies=dependencies,
+        timestamp=time.time(),
+    )
+
+
+def liveness_check() -> LivenessResult:
+    """Return process liveness without querying external dependencies."""
+    return LivenessResult(status="alive", timestamp=time.time())
+
+
+async def check_worker_heartbeat(
+    redis_url: str,
+    key: str = WORKER_HEARTBEAT_KEY,
+) -> DependencyHealth:
+    """Verify the arq worker's Redis heartbeat key is present and unexpired."""
+    start = time.perf_counter()
+    client = None
+    try:
+        client = redis.from_url(
+            redis_url,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=HEALTH_CHECK_TIMEOUT_SECONDS,
+            socket_timeout=HEALTH_CHECK_TIMEOUT_SECONDS,
+        )  # type: ignore[no-untyped-call]
+        heartbeat = await client.get(key)
+        latency = (time.perf_counter() - start) * 1000
+        if not heartbeat:
+            return DependencyHealth(
+                name="worker",
+                status=HealthStatus.UNHEALTHY,
+                latency_ms=round(latency, 2),
+                error="Worker heartbeat missing or expired",
+            )
+        return DependencyHealth(
+            name="worker",
+            status=HealthStatus.HEALTHY,
+            latency_ms=round(latency, 2),
+        )
+    except Exception as e:
+        latency = (time.perf_counter() - start) * 1000
+        return DependencyHealth(
+            name="worker",
+            status=HealthStatus.UNHEALTHY,
+            latency_ms=round(latency, 2),
+            error=str(e),
+        )
+    finally:
+        if client is not None:
+            await client.aclose()
+
+
+async def readiness_check() -> HealthCheckResult:
+    """Run readiness checks concurrently (Postgres, Redis, and worker heartbeat)."""
+    settings = get_settings()
+
+    postgres_health, redis_health, worker_health = await asyncio.gather(
+        _run_check_with_timeout("postgres", check_postgres(get_engine())),
+        _run_check_with_timeout("redis", check_redis(settings.resolved_redis_url)),
+        _run_check_with_timeout("worker", check_worker_heartbeat(settings.resolved_redis_url)),
+    )
+
+    dependencies = [postgres_health, redis_health, worker_health]
+    overall_status = HealthStatus.HEALTHY
+
+    for dep in dependencies:
+        if dep.status == HealthStatus.UNHEALTHY:
+            overall_status = HealthStatus.UNHEALTHY
+            logger.warning("readiness_check_failed", dependency=dep.name, error=dep.error)
 
     return HealthCheckResult(
         status=overall_status,

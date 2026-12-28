@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import re
+from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
@@ -19,6 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
 from finance.core.domain_rules import normalize_description
+from finance.core.health import (
+    WORKER_HEARTBEAT_INTERVAL_SECONDS,
+    WORKER_HEARTBEAT_KEY,
+    WORKER_HEARTBEAT_TTL_SECONDS,
+)
 from finance.core.logging import configure_logging, get_logger
 from finance.core.money import Money
 from finance.core.telemetry import (
@@ -1066,8 +1072,35 @@ async def _run_cleanup_orphan_import_files(
     return {"scanned": len(expired_files), "deleted": deleted}
 
 
+_heartbeat_task: asyncio.Task[None] | None = None
+
+
+async def write_worker_heartbeat(ctx: object | None = None) -> None:
+    """Write the worker liveness heartbeat key in Redis with a bounded TTL."""
+    clock = _resolve_clock(ctx)
+    client = await get_redis_client()
+    await client.set(
+        WORKER_HEARTBEAT_KEY,
+        clock.now().isoformat(),
+        ex=WORKER_HEARTBEAT_TTL_SECONDS,
+    )
+
+
+async def _heartbeat_loop(ctx: object | None = None) -> None:
+    """Periodically refresh the worker heartbeat key in Redis."""
+    while True:
+        try:
+            await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_SECONDS)
+            await write_worker_heartbeat(ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("worker_heartbeat_write_failed", error=str(exc))
+
+
 async def startup_worker(ctx: object) -> None:
-    """Initialize logging and OpenTelemetry tracing for the arq worker."""
+    """Initialize logging, OpenTelemetry tracing, and Redis heartbeat for the arq worker."""
+    global _heartbeat_task
     configure_logging()
     settings = get_settings()
     service_name = (
@@ -1076,11 +1109,27 @@ async def startup_worker(ctx: object) -> None:
         else "finance-worker"
     )
     configure_telemetry(settings=settings, service_name=service_name)
+    try:
+        await write_worker_heartbeat(ctx)
+    except Exception as exc:
+        logger.warning("worker_heartbeat_initial_write_failed", error=str(exc))
+    _heartbeat_task = asyncio.create_task(_heartbeat_loop(ctx))
     logger.info("worker_startup_complete", service_name=service_name)
 
 
 async def shutdown_worker(ctx: object) -> None:
-    """Clean up worker Redis, database engine, and telemetry resources on shutdown."""
+    """Clean up worker heartbeat, Redis, database engine, and telemetry resources."""
+    global _heartbeat_task
+    if _heartbeat_task is not None:
+        _heartbeat_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _heartbeat_task
+        _heartbeat_task = None
+    try:
+        client = await get_redis_client()
+        await client.delete(WORKER_HEARTBEAT_KEY)
+    except Exception as exc:
+        logger.warning("worker_heartbeat_delete_failed", error=str(exc))
     await close_redis_client()
     await close_worker_engine()
     logger.info("worker_shutdown_complete")
