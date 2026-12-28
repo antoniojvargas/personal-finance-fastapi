@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 
 from finance.core.deps import BudgetServiceDep, CurrentUser
+from finance.core.domain_rules import calculate_budget_remaining
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.modules.budgets.schemas import (
@@ -75,7 +76,7 @@ async def list_budgets(
                 month=month_date.isoformat(),
                 limit_minor=limit,
                 spent_minor=spent,
-                remaining_minor=limit - spent,
+                remaining_minor=calculate_budget_remaining(limit, spent),
                 created_at=b["created_at"],
                 updated_at=b["updated_at"],
             )

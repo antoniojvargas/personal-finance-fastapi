@@ -4,7 +4,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from finance.core.errors import NotFound, ValidationError
+from finance.core.domain_rules import (
+    validate_amount_sign_for_category,
+    validate_transfer_accounts,
+)
+from finance.core.errors import NotFound
 from finance.core.events import (
     EventPublisher,
     NoOpEventPublisher,
@@ -116,11 +120,7 @@ class TransactionService:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            # Validate category kind matches amount sign
-            if category.kind == "expense" and amount_minor > 0:
-                raise ValidationError("Expense category cannot have positive amount")
-            if category.kind == "income" and amount_minor < 0:
-                raise ValidationError("Income category cannot have negative amount")
+            validate_amount_sign_for_category(category.kind, amount_minor)
 
         txn = await self.repository.create(
             user_id,
@@ -172,8 +172,7 @@ class TransactionService:
         if not from_account or not to_account:
             raise NotFound("One or both accounts not found")
 
-        if from_account.id == to_account.id:
-            raise ValidationError("Cannot transfer to the same account")
+        validate_transfer_accounts(from_account.id, to_account.id)
 
         # Validate category if provided
         if category_id:
@@ -246,10 +245,7 @@ class TransactionService:
             effective_amount = (
                 amount_minor if amount_minor is not None else current_txn.amount_minor
             )
-            if category.kind == "expense" and effective_amount > 0:
-                raise ValidationError("Expense category cannot have positive amount")
-            if category.kind == "income" and effective_amount < 0:
-                raise ValidationError("Income category cannot have negative amount")
+            validate_amount_sign_for_category(category.kind, effective_amount)
 
         txn = await self.repository.update(
             txn_id, user_id, booked_on, amount_minor, description, category_id, notes

@@ -2,7 +2,12 @@ from datetime import date
 from typing import Protocol
 from uuid import UUID
 
-from finance.core.errors import NotFound, ValidationError
+from finance.core.domain_rules import (
+    validate_transfer_accounts,
+    validate_transfer_amounts,
+    validate_transfer_category_kind,
+)
+from finance.core.errors import NotFound
 from finance.core.logging import get_logger
 from finance.modules.accounts.service import AccountLookupProtocol
 from finance.modules.categories.service import CategoryLookupProtocol
@@ -86,23 +91,19 @@ class TransferService:
         if not from_account or not to_account:
             raise NotFound("One or both accounts not found")
 
-        if from_account.id == to_account.id:
-            raise ValidationError("Cannot transfer to the same account")
-
-        # Validate amounts
-        if from_amount_minor >= 0:
-            raise ValidationError("from_amount_minor must be negative (money out)")
-        if to_amount_minor <= 0:
-            raise ValidationError("to_amount_minor must be positive (money in)")
+        validate_transfer_accounts(from_account.id, to_account.id)
+        validate_transfer_amounts(
+            from_amount_minor,
+            to_amount_minor,
+            include_direction_hint=True,
+        )
 
         # Validate category if provided
         if category_id:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            # For transfers, category kind should match the "from" side (expense)
-            if category.kind == "income":
-                raise ValidationError("Transfer category must be an expense category")
+            validate_transfer_category_kind(category.kind)
 
         from_txn, to_txn = await self.repository.create_transfer(
             user_id,
@@ -164,14 +165,9 @@ class TransferService:
             category = await self.category_repository.get_by_id(category_id, user_id)
             if not category:
                 raise NotFound("Category not found")
-            if category.kind == "income":
-                raise ValidationError("Transfer category must be an expense category")
+            validate_transfer_category_kind(category.kind)
 
-        # Validate amounts if provided
-        if from_amount_minor is not None and from_amount_minor >= 0:
-            raise ValidationError("from_amount_minor must be negative")
-        if to_amount_minor is not None and to_amount_minor <= 0:
-            raise ValidationError("to_amount_minor must be positive")
+        validate_transfer_amounts(from_amount_minor, to_amount_minor)
 
         from_txn, to_txn = await self.repository.update_transfer(
             transfer_id,

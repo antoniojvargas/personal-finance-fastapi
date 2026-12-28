@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 
+from finance.core.domain_rules import normalize_description_for_matching
 from finance.modules.categories.models import MatchType
 
 __all__ = [
@@ -66,16 +66,7 @@ class RuleEngine:
         - Collapse whitespace
         - Strip
         """
-        if not text:
-            return ""
-        # NFD decomposes accented chars into base + combining mark
-        # Then filter out combining marks
-        text = unicodedata.normalize("NFD", text)
-        text = "".join(c for c in text if not unicodedata.combining(c))
-        # Lowercase and collapse whitespace
-        text = text.lower()
-        text = re.sub(r"\s+", " ", text)
-        return text.strip()
+        return normalize_description_for_matching(text)
 
     def match(self, description: str) -> MatchResult:
         """
