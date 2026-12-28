@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -59,4 +59,36 @@ class Transaction(Base, IDTimestampMixin):
         UniqueConstraint("account_id", "import_hash", name="uq_transactions_account_import_hash"),
         Index("ix_transactions_user_booked", "user_id", "booked_on"),
         Index("ix_transactions_user_category", "user_id", "category_id"),
+        Index(
+            "ix_transactions_user_booked_id_desc",
+            "user_id",
+            booked_on.desc(),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_transactions_account_booked_id_desc",
+            "account_id",
+            booked_on.desc(),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_transactions_user_category_booked_id_desc",
+            "user_id",
+            "category_id",
+            booked_on.desc(),
+            text("id DESC"),
+        ),
+        Index(
+            "ix_transactions_user_uncategorized_booked_id_desc",
+            "user_id",
+            booked_on.desc(),
+            text("id DESC"),
+            postgresql_where=text("category_id IS NULL"),
+        ),
+        Index(
+            "ix_transactions_description_trgm",
+            "description",
+            postgresql_using="gin",
+            postgresql_ops={"description": "gin_trgm_ops"},
+        ),
     )
