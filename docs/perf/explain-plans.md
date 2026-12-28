@@ -16,6 +16,7 @@ Planes capturados en un contenedor `postgres:16` limpio con `alembic upgrade hea
 | Presupuestos mensual (`AT TIME ZONE`) | `Seq Scan on transactions`, 132 buffers, `0.551 ms` | Sin cambio (`Seq Scan`) | Ninguno (ver nota) |
 | Informes `spending` (90 días, `EUR`) | `Seq Scan on transactions`, 132 buffers, `0.628 ms` | Sin cambio (`Seq Scan`) | Ninguno (ver nota) |
 | Informes `cashflow` (12 meses, `EUR`) | `Seq Scan on transactions`, 132 buffers, `2.240 ms` | Sin cambio (`Seq Scan`) | Ninguno (ver nota) |
+| Cuentas con saldo (`GET /api/accounts`) | `Hash Right Join` + `HashAggregate` sobre 6,700 filas anchas (`width=87`), 133 buffers, `1.135 ms` | `Hash Left Join` con subconsulta agregada (`width=20` → 3 filas), 133 buffers, **`0.583 ms` (1.95× más rápido)** | Ninguno (reescritura de consulta) |
 
 > **Nota sobre presupuestos e informes (`AT TIME ZONE`):** No se añadieron índices específicos para `budgets` ni `reports` porque las consultas filtran sobre `CASE WHEN booked_on = timezone('UTC', created_at)::date THEN timezone(:tz, created_at)::date ELSE booked_on END`. Al depender de un parámetro `:tz` en tiempo de ejecución y ser `timezone(text, timestamptz)` una función `STABLE` (no `IMMUTABLE`), PostgreSQL no puede indexar la expresión ni usar un btree sobre `booked_on` para evitar el `Seq Scan`.
 
@@ -342,4 +343,70 @@ Limit  (cost=0.27..49.13 rows=51 width=296) (actual time=0.007..0.012 rows=51 lo
         Buffers: shared hit=2 read=2
 Planning Time: 0.025 ms
 Execution Time: 0.015 ms
+```
+
+---
+
+## Cuentas con saldo (`GET /api/accounts`) — reescritura con subconsulta agregada
+
+### Antes (`LEFT OUTER JOIN transactions ... GROUP BY accounts.id`)
+
+```text
+Limit  (cost=292.82..292.82 rows=3 width=91) (actual time=1.117..1.118 rows=3 loops=1)
+  Buffers: shared hit=133
+  ->  Sort  (cost=292.82..292.82 rows=3 width=91) (actual time=1.117..1.117 rows=3 loops=1)
+        Sort Key: accounts.created_at DESC, accounts.id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=133
+        ->  HashAggregate  (cost=292.75..292.79 rows=3 width=91) (actual time=1.110..1.111 rows=3 loops=1)
+              Group Key: accounts.id
+              Batches: 1  Memory Usage: 24kB
+              Buffers: shared hit=133
+              ->  Hash Right Join  (cost=1.08..259.25 rows=6700 width=87) (actual time=0.008..0.784 rows=6700 loops=1)
+                    Hash Cond: (transactions.account_id = accounts.id)
+                    Buffers: shared hit=133
+                    ->  Seq Scan on transactions  (cost=0.00..215.75 rows=6700 width=36) (actual time=0.003..0.273 rows=6700 loops=1)
+                          Filter: (user_id = '01a2bd3c-7158-74ae-98e4-8abeb6b73c6a'::uuid)
+                          Buffers: shared hit=132
+                    ->  Hash  (cost=1.04..1.04 rows=3 width=83) (actual time=0.003..0.003 rows=3 loops=1)
+                          Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                          Buffers: shared hit=1
+                          ->  Seq Scan on accounts  (cost=0.00..1.04 rows=3 width=83) (actual time=0.002..0.002 rows=3 loops=1)
+                                Filter: ((archived_at IS NULL) AND (user_id = '01a2bd3c-7158-74ae-98e4-8abeb6b73c6a'::uuid))
+                                Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=263 read=1
+Planning Time: 0.243 ms
+Execution Time: 1.135 ms
+```
+
+### Después (`LEFT OUTER JOIN` sobre subconsulta agregada por `account_id`)
+
+```text
+Limit  (cost=250.44..250.44 rows=3 width=91) (actual time=0.573..0.574 rows=3 loops=1)
+  Buffers: shared hit=133
+  ->  Sort  (cost=250.44..250.44 rows=3 width=91) (actual time=0.573..0.573 rows=3 loops=1)
+        Sort Key: accounts.created_at DESC, accounts.id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=133
+        ->  Hash Left Join  (cost=249.35..250.41 rows=3 width=91) (actual time=0.571..0.572 rows=3 loops=1)
+              Hash Cond: (accounts.id = anon_1.account_id)
+              Buffers: shared hit=133
+              ->  Seq Scan on accounts  (cost=0.00..1.04 rows=3 width=83) (actual time=0.002..0.002 rows=3 loops=1)
+                    Filter: ((archived_at IS NULL) AND (user_id = '01a2bd3c-7158-74ae-98e4-8abeb6b73c6a'::uuid))
+                    Buffers: shared hit=1
+              ->  Hash  (cost=249.31..249.31 rows=3 width=24) (actual time=0.568..0.568 rows=3 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                    Buffers: shared hit=132
+                    ->  Subquery Scan on anon_1  (cost=249.25..249.31 rows=3 width=24) (actual time=0.567..0.567 rows=3 loops=1)
+                          Buffers: shared hit=132
+                          ->  HashAggregate  (cost=249.25..249.28 rows=3 width=24) (actual time=0.567..0.567 rows=3 loops=1)
+                                Group Key: transactions.account_id
+                                Batches: 1  Memory Usage: 24kB
+                                Buffers: shared hit=132
+                                ->  Seq Scan on transactions  (cost=0.00..215.75 rows=6700 width=20) (actual time=0.001..0.229 rows=6700 loops=1)
+                                      Filter: (user_id = '01a2bd3c-7158-74ae-98e4-8abeb6b73c6a'::uuid)
+                                      Buffers: shared hit=132
+Planning Time: 0.061 ms
+Execution Time: 0.583 ms
 ```
