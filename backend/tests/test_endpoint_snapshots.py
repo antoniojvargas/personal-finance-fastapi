@@ -47,6 +47,8 @@ _EXCLUDED_ROUTES = {
 
 _COVERED_HTTP_ROUTES = {
     ("GET", "/api/health"),
+    ("GET", "/api/health/live"),
+    ("GET", "/api/health/ready"),
     ("POST", "/api/auth/magic-link"),
     ("POST", "/api/auth/verify"),
     ("GET", "/api/auth/me"),
@@ -207,6 +209,29 @@ class TestHealthAndAuthSnapshots:
         resp = await async_client.get("/api/health")
         assert resp.status_code == 200
         assert _snapshot_payload(resp.status_code, resp.json()) == snapshot_json
+
+    async def test_health_live_ok(
+        self, async_client: AsyncClient, snapshot_json: SnapshotAssertion
+    ) -> None:
+        resp = await async_client.get("/api/health/live")
+        assert resp.status_code == 200
+        assert _snapshot_payload(resp.status_code, resp.json()) == snapshot_json
+
+    async def test_health_ready_ok(
+        self,
+        async_client: AsyncClient,
+        session_manager: SessionManager,
+        snapshot_json: SnapshotAssertion,
+    ) -> None:
+        from finance.core.health import WORKER_HEARTBEAT_KEY
+
+        await session_manager.redis.set(WORKER_HEARTBEAT_KEY, "2026-01-01T00:00:00+00:00", ex=90)
+        try:
+            resp = await async_client.get("/api/health/ready")
+            assert resp.status_code == 200
+            assert _snapshot_payload(resp.status_code, resp.json()) == snapshot_json
+        finally:
+            await session_manager.redis.delete(WORKER_HEARTBEAT_KEY)
 
     async def test_auth_lifecycle(
         self,

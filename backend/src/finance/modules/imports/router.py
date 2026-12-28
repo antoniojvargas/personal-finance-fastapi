@@ -8,12 +8,14 @@ import aiofiles
 import chardet
 from arq import create_pool
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from opentelemetry.trace import SpanKind
 
 from finance.core.deps import ArqPoolDep, CurrentUser, ImportServiceDep, SettingsDep
 from finance.core.errors import ValidationError
 from finance.core.events import enqueue_after_commit
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
+from finance.core.telemetry import get_tracer, inject_trace_context
 from finance.modules.imports.schemas import (
     ImportCreateResponse,
     ImportPreviewResponse,
@@ -237,16 +239,37 @@ async def create_import(
     job_id = str(job.id)
     user_id = str(user.id)
     file_path_str = str(file_path)
+    trace_context = inject_trace_context()
 
     async def _enqueue_import_job() -> None:
-        if arq_pool is not None:
-            await arq_pool.enqueue_job("process_csv_import", job_id=job_id, _queue_name="finance")
-        else:
-            redis = await create_pool(get_redis_settings())
-            try:
-                await redis.enqueue_job("process_csv_import", job_id=job_id, _queue_name="finance")
-            finally:
-                await redis.close()
+        tracer = get_tracer("finance.imports")
+        with tracer.start_as_current_span(
+            "arq.enqueue process_csv_import",
+            kind=SpanKind.PRODUCER,
+            attributes={
+                "messaging.system": "arq",
+                "messaging.destination.name": "finance",
+                "import.job_id": job_id,
+            },
+        ):
+            if arq_pool is not None:
+                await arq_pool.enqueue_job(
+                    "process_csv_import",
+                    job_id=job_id,
+                    trace_context=trace_context,
+                    _queue_name="finance",
+                )
+            else:
+                redis = await create_pool(get_redis_settings())
+                try:
+                    await redis.enqueue_job(
+                        "process_csv_import",
+                        job_id=job_id,
+                        trace_context=trace_context,
+                        _queue_name="finance",
+                    )
+                finally:
+                    await redis.close()
         logger.info(
             "import_job_enqueued",
             job_id=job_id,

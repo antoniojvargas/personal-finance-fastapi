@@ -27,6 +27,14 @@
 GET {{baseUrl}}/api/health
 Accept: application/json
 
+### Liveness probe
+GET {{baseUrl}}/api/health/live
+Accept: application/json
+
+### Readiness probe (Postgres, Redis, worker heartbeat)
+GET {{baseUrl}}/api/health/ready
+Accept: application/json
+
 # =============================================================================
 # Auth (/api/auth)
 # =============================================================================

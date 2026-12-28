@@ -338,3 +338,5 @@ Ver `.env.example` (desarrollo) y `.env.production.example` (producción, sin se
 | `MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR` | No | `5` | — | Límite de solicitudes de magic link por email/hora |
 | `MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR` | No | `20` | — | Límite de solicitudes de magic link por IP/hora |
 | `SESSION_TTL_DAYS` | No | `30` | — | Duración deslizante de la sesión en Redis (días) |
+| `OTEL_SERVICE_NAME` | No | `finance-api` | — | Nombre del servicio en OpenTelemetry (el worker usa `finance-worker` si se mantiene el default) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | No | — | — | Endpoint OTLP/HTTP (p. ej. `http://otel-collector:4318`); si falta, exporta trazas a consola |

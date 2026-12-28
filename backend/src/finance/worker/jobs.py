@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import re
+from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
@@ -19,8 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from finance.core.clock import Clock, get_clock
 from finance.core.config import get_settings
 from finance.core.domain_rules import normalize_description
-from finance.core.logging import get_logger
+from finance.core.health import (
+    WORKER_HEARTBEAT_INTERVAL_SECONDS,
+    WORKER_HEARTBEAT_KEY,
+    WORKER_HEARTBEAT_TTL_SECONDS,
+)
+from finance.core.logging import configure_logging, get_logger
 from finance.core.money import Money
+from finance.core.telemetry import (
+    configure_telemetry,
+    instrument_sqlalchemy_engine,
+    shutdown_telemetry,
+    traced_arq_job,
+)
 from finance.modules.accounts.models import Account
 from finance.modules.auth import models as auth_models  # noqa: F401 -- register ORM model on metadata
 from finance.modules.budgets import models as budgets_models  # noqa: F401 -- register ORM model on metadata
@@ -71,6 +83,7 @@ async def get_worker_engine() -> async_sessionmaker[AsyncSession]:
             settings.resolved_database_url,
             **settings.sqlalchemy_pool_kwargs(),
         )
+        instrument_sqlalchemy_engine(_engine)
         _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
     return _session_factory
 
@@ -279,7 +292,9 @@ async def _cleanup_job_file(job: ImportJob, file_path: Path) -> None:
     if safe_path is not None:
         deleted = await _delete_file_async(safe_path)
         if deleted:
-            logger.info("import_file_deleted", job_id=str(job.id), file_path=str(safe_path))
+            logger.info(
+                "import_file_deleted_on_cleanup", job_id=str(job.id), file_path=str(safe_path)
+            )
     job.file_path = None
 
 
@@ -720,7 +735,17 @@ async def _process_batch(
     job.processed = last_processed
 
     for event_name, payload in warnings:
-        logger.warning(event_name, job_id=str(job.id), **payload)
+        match event_name:
+            case "import_category_kind_mismatch":
+                logger.warning("import_category_kind_mismatch", job_id=str(job.id), **payload)
+            case "import_category_not_found":
+                logger.warning("import_category_not_found", job_id=str(job.id), **payload)
+            case "import_row_error":
+                logger.warning("import_row_error", job_id=str(job.id), **payload)
+            case _:
+                logger.warning(
+                    "import_row_warning", job_id=str(job.id), warning_type=event_name, **payload
+                )
 
     if not transactions_data:
         return 0, 0, errors
@@ -891,7 +916,11 @@ async def _mark_job_failed_on_final_attempt(
         await _publish_progress(failed_job)
 
 
-async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
+async def process_csv_import(
+    ctx: object,
+    job_id: str,
+    trace_context: dict[str, str] | None = None,
+) -> ImportResult:
     """
     Process CSV import job.
 
@@ -902,6 +931,16 @@ async def process_csv_import(ctx: object, job_id: str) -> ImportResult:
     - category: column for category name (optional)
     - type: column for transaction type "income"/"expense" (optional, inferred from amount sign)
     """
+    async with traced_arq_job(
+        "process_csv_import",
+        ctx,
+        trace_context=trace_context,
+        attributes={"import.job_id": job_id},
+    ):
+        return await _run_process_csv_import(ctx, job_id)
+
+
+async def _run_process_csv_import(ctx: object, job_id: str) -> ImportResult:
     session_factory = await get_worker_engine()
     resolved_file_path: Path | None = None
     terminal_cleanup_done = False
@@ -992,6 +1031,18 @@ async def cleanup_orphan_import_files(
     max_age_hours: int = ORPHAN_IMPORT_MAX_AGE_HOURS,
 ) -> dict[str, int]:
     """Remove uploaded CSV files older than max_age_hours with no active import job."""
+    async with traced_arq_job(
+        "cleanup_orphan_import_files",
+        ctx,
+        attributes={"cleanup.max_age_hours": max_age_hours},
+    ):
+        return await _run_cleanup_orphan_import_files(ctx, max_age_hours)
+
+
+async def _run_cleanup_orphan_import_files(
+    ctx: object,
+    max_age_hours: int = ORPHAN_IMPORT_MAX_AGE_HOURS,
+) -> dict[str, int]:
     clock = _resolve_clock(ctx)
     cutoff = clock.now() - timedelta(hours=max_age_hours)
     upload_dir_str = get_settings().import_upload_dir
@@ -1033,11 +1084,68 @@ async def cleanup_orphan_import_files(
     return {"scanned": len(expired_files), "deleted": deleted}
 
 
+_heartbeat_task: asyncio.Task[None] | None = None
+
+
+async def write_worker_heartbeat(ctx: object | None = None) -> None:
+    """Write the worker liveness heartbeat key in Redis with a bounded TTL."""
+    clock = _resolve_clock(ctx)
+    client = await get_redis_client()
+    await client.set(
+        WORKER_HEARTBEAT_KEY,
+        clock.now().isoformat(),
+        ex=WORKER_HEARTBEAT_TTL_SECONDS,
+    )
+
+
+async def _heartbeat_loop(ctx: object | None = None) -> None:
+    """Periodically refresh the worker heartbeat key in Redis."""
+    while True:
+        try:
+            await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_SECONDS)
+            await write_worker_heartbeat(ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("worker_heartbeat_write_failed", error=str(exc))
+
+
+async def startup_worker(ctx: object) -> None:
+    """Initialize logging, OpenTelemetry tracing, and Redis heartbeat for the arq worker."""
+    global _heartbeat_task
+    configure_logging()
+    settings = get_settings()
+    service_name = (
+        settings.otel_service_name
+        if settings.otel_service_name != "finance-api"
+        else "finance-worker"
+    )
+    configure_telemetry(settings=settings, service_name=service_name)
+    try:
+        await write_worker_heartbeat(ctx)
+    except Exception as exc:
+        logger.warning("worker_heartbeat_initial_write_failed", error=str(exc))
+    _heartbeat_task = asyncio.create_task(_heartbeat_loop(ctx))
+    logger.info("worker_startup_complete", service_name=service_name)
+
+
 async def shutdown_worker(ctx: object) -> None:
-    """Clean up worker Redis and database engine resources on shutdown."""
+    """Clean up worker heartbeat, Redis, database engine, and telemetry resources."""
+    global _heartbeat_task
+    if _heartbeat_task is not None:
+        _heartbeat_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _heartbeat_task
+        _heartbeat_task = None
+    try:
+        client = await get_redis_client()
+        await client.delete(WORKER_HEARTBEAT_KEY)
+    except Exception as exc:
+        logger.warning("worker_heartbeat_delete_failed", error=str(exc))
     await close_redis_client()
     await close_worker_engine()
     logger.info("worker_shutdown_complete")
+    shutdown_telemetry()
 
 
 # Worker settings will import this

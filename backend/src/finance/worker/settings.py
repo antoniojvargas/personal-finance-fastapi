@@ -7,6 +7,7 @@ from finance.worker.jobs import (
     WorkerFunctions,
     cleanup_orphan_import_files,
     shutdown_worker,
+    startup_worker,
 )
 
 
@@ -21,6 +22,7 @@ class Settings(WorkerSettingsBase):
     cron_jobs = [
         cron(cleanup_orphan_import_files, hour=None, minute=0),
     ]
+    on_startup = startup_worker
     on_shutdown = shutdown_worker
     queue_name = "finance"
     job_timeout = 300  # 5 minutes
