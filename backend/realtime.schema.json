@@ -1,0 +1,246 @@
+{
+  "$defs": {
+    "ImportProgressMessage": {
+      "additionalProperties": false,
+      "description": "WebSocket envelope for CSV import progress updates.",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/ImportProgressPayload"
+        },
+        "type": {
+          "const": "import_progress",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ImportProgressMessage",
+      "type": "object"
+    },
+    "ImportProgressPayload": {
+      "additionalProperties": false,
+      "description": "Progress payload published by the arq worker on import:{user_id}.",
+      "properties": {
+        "duplicates": {
+          "title": "Duplicates",
+          "type": "integer"
+        },
+        "errors_count": {
+          "title": "Errors Count",
+          "type": "integer"
+        },
+        "inserted": {
+          "title": "Inserted",
+          "type": "integer"
+        },
+        "job_id": {
+          "title": "Job Id",
+          "type": "string"
+        },
+        "processed": {
+          "title": "Processed",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "running",
+            "done",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "status",
+        "total",
+        "processed",
+        "inserted",
+        "duplicates",
+        "errors_count"
+      ],
+      "title": "ImportProgressPayload",
+      "type": "object"
+    },
+    "LedgerEventPayload": {
+      "additionalProperties": false,
+      "description": "Domain payload published by RedisEventPublisher on ledger:{user_id}.",
+      "properties": {
+        "account_id": {
+          "title": "Account Id",
+          "type": "string"
+        },
+        "amount_major": {
+          "title": "Amount Major",
+          "type": "string"
+        },
+        "amount_minor": {
+          "title": "Amount Minor",
+          "type": "integer"
+        },
+        "booked_on": {
+          "title": "Booked On",
+          "type": "string"
+        },
+        "category_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Category Id"
+        },
+        "currency": {
+          "title": "Currency",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "transaction_id": {
+          "title": "Transaction Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "transaction.created",
+            "transaction.updated",
+            "transaction.deleted"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "user_id": {
+          "title": "User Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "user_id",
+        "transaction_id",
+        "account_id",
+        "booked_on",
+        "amount_minor",
+        "amount_major",
+        "description",
+        "currency"
+      ],
+      "title": "LedgerEventPayload",
+      "type": "object"
+    },
+    "LedgerUpdateMessage": {
+      "additionalProperties": false,
+      "description": "WebSocket envelope for real-time ledger updates.",
+      "properties": {
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LedgerEventPayload"
+            },
+            {
+              "$ref": "#/$defs/RawPayload"
+            }
+          ],
+          "title": "Payload"
+        },
+        "type": {
+          "const": "ledger_update",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "LedgerUpdateMessage",
+      "type": "object"
+    },
+    "NotificationMessage": {
+      "additionalProperties": false,
+      "description": "Fallback WebSocket envelope for unrecognized Redis channels.",
+      "properties": {
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        },
+        "type": {
+          "const": "notification",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "NotificationMessage",
+      "type": "object"
+    },
+    "RawPayload": {
+      "additionalProperties": false,
+      "description": "Fallback payload when a Redis message cannot be decoded as JSON.",
+      "properties": {
+        "raw": {
+          "title": "Raw",
+          "type": "string"
+        }
+      },
+      "required": [
+        "raw"
+      ],
+      "title": "RawPayload",
+      "type": "object"
+    }
+  },
+  "$id": "https://personal-finance.local/schemas/realtime.schema.json",
+  "description": "Root JSON Schema wrapper for any server-to-client /api/ws message.",
+  "discriminator": {
+    "mapping": {
+      "import_progress": "#/$defs/ImportProgressMessage",
+      "ledger_update": "#/$defs/LedgerUpdateMessage",
+      "notification": "#/$defs/NotificationMessage"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ImportProgressMessage"
+    },
+    {
+      "$ref": "#/$defs/LedgerUpdateMessage"
+    },
+    {
+      "$ref": "#/$defs/NotificationMessage"
+    }
+  ],
+  "title": "RealtimeMessage"
+}

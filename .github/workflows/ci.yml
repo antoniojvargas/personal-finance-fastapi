@@ -171,6 +171,12 @@ jobs:
           npm run generate:types
           git diff --exit-code -- src/api/types.ts
 
+      - name: Check realtime type drift
+        working-directory: backend/frontend
+        run: |
+          npm run generate:realtime-types
+          git diff --exit-code -- src/realtime/types.ts
+
   audit:
     name: Security audit
     runs-on: ubuntu-latest

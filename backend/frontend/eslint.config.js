@@ -86,6 +86,7 @@ export default defineConfig([
     ],
     ignores: [
       'src/api/types.ts',
+      'src/realtime/types.ts',
       '**/__tests__/**',
       '**/__mocks__/**',
       '**/*.test.{ts,tsx}',
