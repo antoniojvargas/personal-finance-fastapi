@@ -195,11 +195,92 @@ class TestSQLQueryBudgets:
         count_queries.reset()
         acc_resp = await async_client.get("/api/accounts?limit=50", cookies={"session": cookie})
         assert acc_resp.status_code == 200
-        assert len(acc_resp.json()["accounts"]) == 20
-        assert count_queries.count <= 3
+        accounts_payload = acc_resp.json()["accounts"]
+        assert len(accounts_payload) == 20
+        assert all(acc["current_balance_minor"] == -1000 for acc in accounts_payload)
+        assert count_queries.count <= 2, (
+            f"Expected <= 2 SQL queries (auth + 1 aggregate), got {count_queries.count}: "
+            f"{count_queries.statements}"
+        )
 
         count_queries.reset()
         bud_resp = await async_client.get("/api/budgets?month=2025-01", cookies={"session": cookie})
         assert bud_resp.status_code == 200
         assert len(bud_resp.json()["budgets"]) == 20
         assert count_queries.count <= 3
+
+    @pytest.mark.asyncio
+    async def test_list_accounts_single_aggregate_matches_balances(
+        self,
+        async_client: AsyncClient,
+        in_memory_mailer: InMemoryMailer,
+        session_factory: Any,
+        count_queries: Any,
+    ) -> None:
+        cookie, user_id = await _login_user(async_client, in_memory_mailer, "q-acc-bal@test.com")
+
+        async with session_factory() as session:
+            empty_acc = Account(
+                user_id=user_id,
+                name="Empty",
+                type="checking",
+                currency="EUR",
+                opening_balance_minor=5000,
+            )
+            active_acc = Account(
+                user_id=user_id,
+                name="Active",
+                type="checking",
+                currency="EUR",
+                opening_balance_minor=10000,
+            )
+            other_acc = Account(
+                user_id=user_id,
+                name="Other",
+                type="savings",
+                currency="USD",
+                opening_balance_minor=2500,
+            )
+            session.add_all([empty_acc, active_acc, other_acc])
+            await session.flush()
+
+            session.add_all(
+                [
+                    Transaction(
+                        user_id=user_id,
+                        account_id=active_acc.id,
+                        booked_on=date(2025, 1, 10),
+                        amount_minor=-1200,
+                        description="Coffee",
+                    ),
+                    Transaction(
+                        user_id=user_id,
+                        account_id=active_acc.id,
+                        booked_on=date(2025, 1, 11),
+                        amount_minor=3500,
+                        description="Refund",
+                    ),
+                    Transaction(
+                        user_id=user_id,
+                        account_id=other_acc.id,
+                        booked_on=date(2025, 1, 12),
+                        amount_minor=-500,
+                        description="Fee",
+                    ),
+                ]
+            )
+            await session.commit()
+
+        count_queries.reset()
+        resp = await async_client.get("/api/accounts?limit=50", cookies={"session": cookie})
+        assert resp.status_code == 200
+        by_name = {a["name"]: a["current_balance_minor"] for a in resp.json()["accounts"]}
+        assert by_name == {
+            "Empty": 5000,
+            "Active": 12300,  # 10000 - 1200 + 3500
+            "Other": 2000,  # 2500 - 500
+        }
+        assert count_queries.count <= 2, (
+            f"Expected <= 2 SQL queries (auth + 1 aggregate), got {count_queries.count}: "
+            f"{count_queries.statements}"
+        )

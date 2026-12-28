@@ -32,6 +32,13 @@ class TestSettings:
             "MAGIC_LINK_RATE_LIMIT_PER_EMAIL_PER_HOUR",
             "MAGIC_LINK_RATE_LIMIT_PER_IP_PER_HOUR",
             "SESSION_TTL_DAYS",
+            "DB_POOL_SIZE",
+            "DB_MAX_OVERFLOW",
+            "DB_POOL_TIMEOUT_SECONDS",
+            "DB_POOL_RECYCLE_SECONDS",
+            "REDIS_MAX_CONNECTIONS",
+            "REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS",
+            "REDIS_SOCKET_TIMEOUT_SECONDS",
         ]:
             if key in os.environ:
                 del os.environ[key]
@@ -219,3 +226,87 @@ class TestSettings:
         assert settings.magic_link_rate_limit_per_email_per_hour == 5
         assert settings.magic_link_rate_limit_per_ip_per_hour == 20
         assert settings.session_ttl_days == 30
+        assert settings.db_pool_size == 5
+        assert settings.db_max_overflow == 10
+        assert settings.db_pool_timeout_seconds == 30
+        assert settings.db_pool_recycle_seconds == 1800
+        assert settings.redis_max_connections == 20
+        assert settings.redis_socket_connect_timeout_seconds == 5.0
+        assert settings.redis_socket_timeout_seconds == 5.0
+
+    def test_pool_settings_from_env_and_helpers(self) -> None:
+        """Pool settings load from env and build SQLAlchemy/Redis kwargs."""
+        os.environ["APP_ENV"] = "production"
+        os.environ["DATABASE_URL"] = "postgresql+asyncpg://user:pass@localhost:5432/db"
+        os.environ["REDIS_URL"] = "redis://localhost:6379/0"
+        os.environ["SECRET_KEY"] = "a" * 32
+        os.environ["SMTP_HOST"] = "smtp.example.com"
+        os.environ["SMTP_USER"] = "user"
+        os.environ["SMTP_PASSWORD"] = "pass"
+        os.environ["MAIL_FROM"] = "noreply@example.com"
+        os.environ["FRONTEND_URL"] = "https://app.example.com"
+        os.environ["DB_POOL_SIZE"] = "8"
+        os.environ["DB_MAX_OVERFLOW"] = "4"
+        os.environ["DB_POOL_TIMEOUT_SECONDS"] = "15"
+        os.environ["DB_POOL_RECYCLE_SECONDS"] = "900"
+        os.environ["REDIS_MAX_CONNECTIONS"] = "32"
+        os.environ["REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS"] = "2.5"
+        os.environ["REDIS_SOCKET_TIMEOUT_SECONDS"] = "3.5"
+
+        settings = get_settings()
+
+        assert settings.sqlalchemy_pool_kwargs() == {
+            "pool_pre_ping": True,
+            "pool_size": 8,
+            "max_overflow": 4,
+            "pool_timeout": 15,
+            "pool_recycle": 900,
+        }
+        assert settings.redis_pool_kwargs() == {
+            "encoding": "utf-8",
+            "decode_responses": True,
+            "max_connections": 32,
+            "socket_connect_timeout": 2.5,
+            "socket_timeout": 3.5,
+            "health_check_interval": 30,
+        }
+        pubsub_kwargs = settings.redis_pool_kwargs(pubsub=True)
+        assert "socket_timeout" not in pubsub_kwargs
+        assert pubsub_kwargs["socket_connect_timeout"] == 2.5
+        assert pubsub_kwargs["max_connections"] == 32
+
+    @pytest.mark.parametrize(
+        ("env_key", "env_value", "error_fragment"),
+        [
+            ("DB_POOL_SIZE", "0", "DB_POOL_SIZE must be at least 1"),
+            ("DB_MAX_OVERFLOW", "-1", "DB_MAX_OVERFLOW must be at least 0"),
+            ("DB_POOL_TIMEOUT_SECONDS", "0", "DB_POOL_TIMEOUT_SECONDS must be at least 1"),
+            ("DB_POOL_RECYCLE_SECONDS", "-2", "DB_POOL_RECYCLE_SECONDS must be -1 or non-negative"),
+            ("REDIS_MAX_CONNECTIONS", "0", "REDIS_MAX_CONNECTIONS must be at least 1"),
+            (
+                "REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS",
+                "0",
+                "REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS must be greater than 0",
+            ),
+            (
+                "REDIS_SOCKET_TIMEOUT_SECONDS",
+                "-1",
+                "REDIS_SOCKET_TIMEOUT_SECONDS must be greater than 0",
+            ),
+        ],
+    )
+    def test_invalid_pool_settings_raise_error(
+        self, env_key: str, env_value: str, error_fragment: str
+    ) -> None:
+        """Invalid DB/Redis pool values fail fast at startup."""
+        os.environ["APP_ENV"] = "development"
+        os.environ["DATABASE_URL"] = "postgresql+asyncpg://user:pass@localhost:5432/db"
+        os.environ["REDIS_URL"] = "redis://localhost:6379/0"
+        os.environ["SECRET_KEY"] = "a" * 32
+        os.environ["SMTP_HOST"] = "smtp.example.com"
+        os.environ["MAIL_FROM"] = "noreply@example.com"
+        os.environ["FRONTEND_URL"] = "http://localhost:5173"
+        os.environ[env_key] = env_value
+
+        with pytest.raises(ValueError, match=error_fragment):
+            get_settings()

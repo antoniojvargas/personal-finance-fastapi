@@ -236,7 +236,10 @@ def apply_migrations(migration_engine: AsyncEngine, event_loop: asyncio.Abstract
 
 
 async def _create_tables_sync(eng: AsyncEngine) -> None:
+    from sqlalchemy import text
+
     async with eng.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
         await conn.run_sync(Base.metadata.create_all)
 
 

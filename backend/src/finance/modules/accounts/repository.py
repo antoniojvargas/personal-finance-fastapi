@@ -72,19 +72,25 @@ class AccountRepository:
         """List accounts with calculated balances and cursor pagination."""
         from finance.modules.transactions.models import Transaction
 
+        totals_sq = (
+            select(
+                Transaction.account_id,
+                func.sum(Transaction.amount_minor).label("txn_total_minor"),
+            )
+            .where(Transaction.user_id == user_id)
+            .group_by(Transaction.account_id)
+            .subquery("account_txn_totals")
+        )
+
         balance_expr = (
-            Account.opening_balance_minor + func.coalesce(func.sum(Transaction.amount_minor), 0)
+            Account.opening_balance_minor + func.coalesce(totals_sq.c.txn_total_minor, 0)
         ).label("current_balance_minor")
 
         stmt = (
             select(Account, balance_expr)
             .select_from(Account)
-            .outerjoin(
-                Transaction,
-                (Transaction.account_id == Account.id) & (Transaction.user_id == Account.user_id),
-            )
+            .outerjoin(totals_sq, totals_sq.c.account_id == Account.id)
             .where(Account.user_id == user_id)
-            .group_by(Account.id)
         )
         if not include_archived:
             stmt = stmt.where(Account.archived_at.is_(None))

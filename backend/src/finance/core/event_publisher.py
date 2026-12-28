@@ -31,8 +31,7 @@ class RedisEventPublisher(EventPublisher):
             settings = get_settings()
             self._client = redis.from_url(  # type: ignore[no-untyped-call]
                 settings.resolved_redis_url,
-                encoding="utf-8",
-                decode_responses=True,
+                **settings.redis_pool_kwargs(),
             )
         return self._client
 

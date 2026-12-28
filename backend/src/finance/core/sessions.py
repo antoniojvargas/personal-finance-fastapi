@@ -32,8 +32,7 @@ class SessionManager:
         if self._redis is None:
             self._redis = redis.from_url(  # type: ignore[no-untyped-call]
                 self.settings.resolved_redis_url,
-                encoding="utf-8",
-                decode_responses=True,
+                **self.settings.redis_pool_kwargs(),
             )
         return self._redis
 
