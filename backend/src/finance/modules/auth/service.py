@@ -1,4 +1,5 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Protocol
 from uuid import UUID
 
 from finance.core.clock import Clock, get_clock
@@ -8,16 +9,36 @@ from finance.core.logging import get_logger
 from finance.core.mail import Mailer, create_mailer
 from finance.core.security import generate_token, hash_token
 from finance.core.sessions import SessionManager, get_session_manager
-from finance.modules.auth.repository import AuthRepository
+from finance.modules.auth.models import LoginToken, User
 from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
 
 
+class AuthRepositoryProtocol(Protocol):
+    """Repository contract required by AuthService."""
+
+    async def get_user_by_email(self, email: str) -> User | None: ...
+
+    async def create_user(
+        self,
+        email: str,
+        display_name: str,
+        base_currency: str = "EUR",
+        timezone: str = "Europe/Madrid",
+    ) -> User: ...
+
+    async def create_login_token(
+        self, user_id: UUID, token_hash: str, expires_at: datetime
+    ) -> LoginToken: ...
+
+    async def consume_login_token(self, token_hash: str) -> LoginToken | None: ...
+
+
 class AuthService:
     def __init__(
         self,
-        repository: AuthRepository,
+        repository: AuthRepositoryProtocol,
         mailer: Mailer | None = None,
         session_manager: SessionManager | None = None,
         category_service: CategoryService | None = None,

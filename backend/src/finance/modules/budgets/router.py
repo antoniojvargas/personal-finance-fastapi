@@ -1,9 +1,9 @@
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 
-from finance.core.deps import CurrentUser, SessionDep
+from finance.core.deps import BudgetServiceDep, CurrentUser
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.modules.budgets.schemas import (
@@ -12,7 +12,6 @@ from finance.modules.budgets.schemas import (
     BudgetOut,
     BudgetUpdate,
 )
-from finance.modules.budgets.service import BudgetService
 
 logger = get_logger(__name__)
 
@@ -23,18 +22,11 @@ router = APIRouter(
 )
 
 
-def get_budget_service(session: SessionDep) -> BudgetService:
-    from finance.modules.budgets.repository import BudgetRepository
-    from finance.modules.categories.repository import CategoryRepository
-
-    return BudgetService(BudgetRepository(session), CategoryRepository(session))
-
-
 @router.post("", response_model=BudgetOut, status_code=status.HTTP_201_CREATED)
 async def create_budget(
     data: BudgetCreate,
     user: CurrentUser,
-    service: BudgetService = Depends(get_budget_service),
+    service: BudgetServiceDep,
 ) -> BudgetOut:
     month = date.fromisoformat(data.month + "-01")
     budget = await service.create_budget(user.id, data.category_id, month, data.limit_minor)
@@ -55,8 +47,8 @@ async def create_budget(
 @router.get("", response_model=BudgetListResponse)
 async def list_budgets(
     user: CurrentUser,
+    service: BudgetServiceDep,
     month: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
-    service: BudgetService = Depends(get_budget_service),
 ) -> BudgetListResponse:
     """
     Get budgets with spending for a given month.
@@ -95,7 +87,7 @@ async def list_budgets(
 async def get_budget(
     budget_id: UUID,
     user: CurrentUser,
-    service: BudgetService = Depends(get_budget_service),
+    service: BudgetServiceDep,
 ) -> BudgetOut:
     budget = await service.get_budget(budget_id, user.id)
     # Get category name
@@ -122,7 +114,7 @@ async def update_budget(
     budget_id: UUID,
     data: BudgetUpdate,
     user: CurrentUser,
-    service: BudgetService = Depends(get_budget_service),
+    service: BudgetServiceDep,
 ) -> BudgetOut:
     if data.limit_minor is None:
         budget = await service.get_budget(budget_id, user.id)
@@ -147,6 +139,6 @@ async def update_budget(
 async def delete_budget(
     budget_id: UUID,
     user: CurrentUser,
-    service: BudgetService = Depends(get_budget_service),
+    service: BudgetServiceDep,
 ) -> None:
     await service.delete_budget(budget_id, user.id)

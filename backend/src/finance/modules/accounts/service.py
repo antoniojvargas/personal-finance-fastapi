@@ -1,15 +1,55 @@
+from typing import Any, Protocol
 from uuid import UUID
 
 from finance.core.errors import Conflict, NotFound
 from finance.core.logging import get_logger
 from finance.modules.accounts.models import Account
-from finance.modules.accounts.repository import AccountRepository
 
 logger = get_logger(__name__)
 
 
+class AccountLookupProtocol(Protocol):
+    """Minimal account lookup contract for services that verify account ownership."""
+
+    async def get_by_id(self, account_id: UUID, user_id: UUID) -> Account | None: ...
+
+
+class AccountRepositoryProtocol(AccountLookupProtocol, Protocol):
+    """Repository contract required by AccountService."""
+
+    async def create(
+        self, user_id: UUID, name: str, type: str, currency: str, opening_balance_minor: int = 0
+    ) -> Account: ...
+
+    async def get_by_id_with_balance(self, account_id: UUID, user_id: UUID) -> Any: ...
+
+    async def list_by_user_with_balances_paginated(
+        self,
+        user_id: UUID,
+        include_archived: bool = False,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[tuple[Account, int]], str | None]: ...
+
+    async def update(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        name: str | None = None,
+        type: str | None = None,
+        currency: str | None = None,
+        opening_balance_minor: int | None = None,
+    ) -> Account | None: ...
+
+    async def has_transactions(self, account_id: UUID, user_id: UUID) -> bool: ...
+
+    async def archive(self, account_id: UUID, user_id: UUID) -> bool: ...
+
+    async def delete(self, account_id: UUID, user_id: UUID) -> bool: ...
+
+
 class AccountService:
-    def __init__(self, repository: AccountRepository) -> None:
+    def __init__(self, repository: AccountRepositoryProtocol) -> None:
         self.repository = repository
 
     async def create_account(
@@ -19,7 +59,7 @@ class AccountService:
         type: str,
         currency: str,
         opening_balance_minor: int = 0,
-    ) -> AccountRepository:
+    ) -> Account:
         account = await self.repository.create(user_id, name, type, currency, opening_balance_minor)
         logger.info("account_created", account_id=str(account.id), user_id=str(user_id))
         return account

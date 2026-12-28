@@ -7,9 +7,9 @@ from uuid import UUID
 import aiofiles
 import chardet
 from arq import create_pool
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, UploadFile, status
 
-from finance.core.deps import ArqPoolDep, CurrentUser, SessionDep, SettingsDep
+from finance.core.deps import ArqPoolDep, CurrentUser, ImportServiceDep, SettingsDep
 from finance.core.errors import ValidationError
 from finance.core.events import enqueue_after_commit
 from finance.core.logging import get_logger
@@ -19,7 +19,6 @@ from finance.modules.imports.schemas import (
     ImportPreviewResponse,
     ImportStatusResponse,
 )
-from finance.modules.imports.service import ImportService
 from finance.worker.settings import get_redis_settings
 
 logger = get_logger(__name__)
@@ -29,13 +28,6 @@ router = APIRouter(
     tags=["imports"],
     generate_unique_id_function=generate_unique_operation_id,
 )
-
-
-def get_import_service(session: SessionDep) -> ImportService:
-    from finance.modules.accounts.repository import AccountRepository
-    from finance.modules.imports.repository import ImportRepository
-
-    return ImportService(ImportRepository(session), AccountRepository(session))
 
 
 def detect_encoding_and_delimiter(content: bytes) -> tuple[str, str]:
@@ -208,10 +200,10 @@ async def create_import(
     user: CurrentUser,
     settings: SettingsDep,
     arq_pool: ArqPoolDep,
+    service: ImportServiceDep,
     file: UploadFile = File(...),
     account_id: UUID = Form(...),
     mapping: str = Form(...),  # JSON string
-    service: ImportService = Depends(get_import_service),
 ) -> ImportCreateResponse:
     # Validate file size
     content = await file.read()
@@ -281,8 +273,8 @@ async def create_import(
 @router.get("", response_model=list[ImportStatusResponse])
 async def list_imports(
     user: CurrentUser,
+    service: ImportServiceDep,
     status: str | None = Query(None),
-    service: ImportService = Depends(get_import_service),
 ) -> list[ImportStatusResponse]:
     jobs = await service.list_import_jobs(user.id, status)
     return [
@@ -309,7 +301,7 @@ async def list_imports(
 async def get_import(
     job_id: UUID,
     user: CurrentUser,
-    service: ImportService = Depends(get_import_service),
+    service: ImportServiceDep,
 ) -> ImportStatusResponse:
     job = await service.get_import_job(job_id, user.id)
     return ImportStatusResponse(

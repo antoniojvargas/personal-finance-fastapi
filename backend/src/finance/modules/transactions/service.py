@@ -1,6 +1,8 @@
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.errors import NotFound, ValidationError
 from finance.core.events import (
@@ -10,9 +12,8 @@ from finance.core.events import (
     enqueue_outbox_event,
 )
 from finance.core.logging import get_logger
-from finance.modules.accounts.repository import AccountRepository
-from finance.modules.categories.repository import CategoryRepository
-from finance.modules.transactions.repository import TransactionRepository
+from finance.modules.accounts.service import AccountLookupProtocol
+from finance.modules.categories.service import CategoryLookupProtocol
 
 if TYPE_CHECKING:
     from finance.modules.transactions.models import Transaction
@@ -20,12 +21,73 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+class TransactionRepositoryProtocol(Protocol):
+    """Repository contract required by TransactionService."""
+
+    session: AsyncSession
+
+    async def create(
+        self,
+        user_id: UUID,
+        account_id: UUID,
+        booked_on: date,
+        amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        transfer_id: UUID | None = None,
+        import_hash: str | None = None,
+        notes: str | None = None,
+    ) -> "Transaction": ...
+
+    async def create_transfer_pair(
+        self,
+        user_id: UUID,
+        from_account_id: UUID,
+        to_account_id: UUID,
+        booked_on: date,
+        from_amount_minor: int,
+        to_amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        transfer_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> tuple["Transaction", "Transaction"]: ...
+
+    async def get_by_id(self, txn_id: UUID, user_id: UUID) -> "Transaction | None": ...
+
+    async def list_transactions(
+        self,
+        user_id: UUID,
+        account_id: UUID | None = None,
+        category_id: UUID | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        q: str | None = None,
+        uncategorized: bool | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list["Transaction"], str | None]: ...
+
+    async def update(
+        self,
+        txn_id: UUID,
+        user_id: UUID,
+        booked_on: date | None = None,
+        amount_minor: int | None = None,
+        description: str | None = None,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> "Transaction | None": ...
+
+    async def delete(self, txn_id: UUID, user_id: UUID) -> bool: ...
+
+
 class TransactionService:
     def __init__(
         self,
-        repository: TransactionRepository,
-        account_repository: AccountRepository,
-        category_repository: CategoryRepository,
+        repository: TransactionRepositoryProtocol,
+        account_repository: AccountLookupProtocol,
+        category_repository: CategoryLookupProtocol,
         event_publisher: EventPublisher | None = None,
     ) -> None:
         self.repository = repository

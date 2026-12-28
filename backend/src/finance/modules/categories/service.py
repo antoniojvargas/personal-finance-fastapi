@@ -1,9 +1,9 @@
+from typing import Protocol
 from uuid import UUID
 
 from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
-from finance.modules.categories.models import CategoryKind
-from finance.modules.categories.repository import CategoryRepository
+from finance.modules.categories.models import Category, CategoryKind, CategoryRule
 from finance.modules.categories.rule_engine import (
     Rule,
     RuleEngine,
@@ -12,6 +12,56 @@ from finance.modules.categories.rule_engine import (
 )
 
 logger = get_logger(__name__)
+
+
+class CategoryLookupProtocol(Protocol):
+    """Minimal category lookup contract for services that verify category ownership/kind."""
+
+    async def get_by_id(self, category_id: UUID, user_id: UUID) -> Category | None: ...
+
+
+class CategoryRepositoryProtocol(CategoryLookupProtocol, Protocol):
+    """Repository contract required by CategoryService."""
+
+    async def create(
+        self, user_id: UUID, name: str, kind: str, parent_id: UUID | None = None
+    ) -> Category: ...
+
+    async def list_by_user(self, user_id: UUID, kind: str | None = None) -> list[Category]: ...
+
+    async def update(
+        self,
+        category_id: UUID,
+        user_id: UUID,
+        name: str | None = None,
+        kind: str | None = None,
+        parent_id: UUID | None = None,
+    ) -> Category | None: ...
+
+    async def delete(self, category_id: UUID, user_id: UUID) -> bool: ...
+
+    async def create_rule(
+        self, user_id: UUID, pattern: str, match_type: str, category_id: UUID, priority: int = 0
+    ) -> CategoryRule: ...
+
+    async def get_rule_by_id(self, rule_id: UUID, user_id: UUID) -> CategoryRule | None: ...
+
+    async def list_rules_by_user(self, user_id: UUID) -> list[CategoryRule]: ...
+
+    async def update_rule(
+        self,
+        rule_id: UUID,
+        user_id: UUID,
+        pattern: str | None = None,
+        match_type: str | None = None,
+        category_id: UUID | None = None,
+        priority: int | None = None,
+    ) -> CategoryRule | None: ...
+
+    async def delete_rule(self, rule_id: UUID, user_id: UUID) -> bool: ...
+
+    async def apply_rules(self, user_id: UUID) -> int: ...
+
 
 # Default categories structure: (kind, parent_name, name)
 # parent_name = None means it's a parent category
@@ -47,7 +97,7 @@ DEFAULT_CATEGORIES = [
 
 
 class CategoryService:
-    def __init__(self, repository: CategoryRepository) -> None:
+    def __init__(self, repository: CategoryRepositoryProtocol) -> None:
         self.repository = repository
 
     async def create_category(

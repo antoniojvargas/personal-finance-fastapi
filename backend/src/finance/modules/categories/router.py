@@ -1,8 +1,8 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 
-from finance.core.deps import CurrentUser, SessionDep
+from finance.core.deps import CategoryServiceDep, CurrentUser
 from finance.core.logging import get_logger
 from finance.core.openapi import generate_unique_operation_id
 from finance.modules.categories.schemas import (
@@ -16,7 +16,6 @@ from finance.modules.categories.schemas import (
     CategoryUpdate,
     RulesApplyResponse,
 )
-from finance.modules.categories.service import CategoryService
 
 logger = get_logger(__name__)
 
@@ -25,12 +24,6 @@ router = APIRouter(
     tags=["categories"],
     generate_unique_id_function=generate_unique_operation_id,
 )
-
-
-def get_category_service(session: SessionDep) -> CategoryService:
-    from finance.modules.categories.repository import CategoryRepository
-
-    return CategoryService(CategoryRepository(session))
 
 
 def _build_tree(
@@ -48,7 +41,7 @@ def _build_tree(
 async def create_category(
     data: CategoryCreate,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryOut:
     category = await service.create_category(user.id, data.name, data.kind, data.parent_id)
     return CategoryOut(
@@ -65,8 +58,8 @@ async def create_category(
 @router.get("", response_model=list[CategoryTreeOut])
 async def list_categories(
     user: CurrentUser,
+    service: CategoryServiceDep,
     kind: str | None = Query(None, pattern="^(expense|income)$"),
-    service: CategoryService = Depends(get_category_service),
 ) -> list[CategoryTreeOut]:
     categories = await service.list_categories(user.id, kind)
     flat = [
@@ -89,7 +82,7 @@ async def list_categories(
 async def create_rule(
     data: CategoryRuleCreate,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryRuleOut:
     rule = await service.create_rule(
         user.id, data.pattern, data.match_type, data.category_id, data.priority
@@ -109,7 +102,7 @@ async def create_rule(
 @router.get("/rules", response_model=CategoryRuleListResponse)
 async def list_rules(
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryRuleListResponse:
     rules = await service.list_rules(user.id)
     return CategoryRuleListResponse(
@@ -133,7 +126,7 @@ async def list_rules(
 async def get_rule(
     rule_id: UUID,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryRuleOut:
     rule = await service.get_rule(rule_id, user.id)
     return CategoryRuleOut(
@@ -153,7 +146,7 @@ async def update_rule(
     rule_id: UUID,
     data: CategoryRuleUpdate,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryRuleOut:
     rule = await service.update_rule(
         rule_id,
@@ -179,7 +172,7 @@ async def update_rule(
 async def delete_rule(
     rule_id: UUID,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> None:
     await service.delete_rule(rule_id, user.id)
 
@@ -187,7 +180,7 @@ async def delete_rule(
 @router.post("/rules/apply", response_model=RulesApplyResponse)
 async def apply_rules(
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> RulesApplyResponse:
     categorized_count = await service.apply_rules(user.id)
     return RulesApplyResponse(
@@ -200,7 +193,7 @@ async def apply_rules(
 async def get_category(
     category_id: UUID,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryOut:
     category = await service.get_category(category_id, user.id)
     return CategoryOut(
@@ -219,7 +212,7 @@ async def update_category(
     category_id: UUID,
     data: CategoryUpdate,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> CategoryOut:
     category = await service.update_category(
         category_id, user.id, data.name, data.kind, data.parent_id
@@ -239,6 +232,6 @@ async def update_category(
 async def delete_category(
     category_id: UUID,
     user: CurrentUser,
-    service: CategoryService = Depends(get_category_service),
+    service: CategoryServiceDep,
 ) -> None:
     await service.delete_category(category_id, user.id)

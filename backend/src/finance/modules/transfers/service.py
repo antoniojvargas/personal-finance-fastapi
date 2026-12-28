@@ -1,22 +1,68 @@
 from datetime import date
+from typing import Protocol
 from uuid import UUID
 
 from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
-from finance.modules.accounts.repository import AccountRepository
-from finance.modules.categories.repository import CategoryRepository
+from finance.modules.accounts.service import AccountLookupProtocol
+from finance.modules.categories.service import CategoryLookupProtocol
 from finance.modules.transactions.models import Transaction
-from finance.modules.transfers.repository import TransferRepository
 
 logger = get_logger(__name__)
+
+
+class TransferRepositoryProtocol(Protocol):
+    """Repository contract required by TransferService."""
+
+    async def create_transfer(
+        self,
+        user_id: UUID,
+        from_account_id: UUID,
+        to_account_id: UUID,
+        booked_on: date,
+        from_amount_minor: int,
+        to_amount_minor: int,
+        description: str,
+        category_id: UUID | None = None,
+        transfer_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> tuple[Transaction, Transaction]: ...
+
+    async def get_by_transfer_id(self, transfer_id: UUID, user_id: UUID) -> list[Transaction]: ...
+
+    async def list_transfers(
+        self,
+        user_id: UUID,
+        account_id: UUID | None = None,
+        category_id: UUID | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        q: str | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[tuple[Transaction, Transaction]], str | None]: ...
+
+    async def update_transfer(
+        self,
+        transfer_id: UUID,
+        user_id: UUID,
+        from_amount_minor: int | None = None,
+        to_amount_minor: int | None = None,
+        booked_on: date | None = None,
+        description: str | None = None,
+        category_id: UUID | None = None,
+        notes: str | None = None,
+    ) -> tuple[Transaction | None, Transaction | None]: ...
+
+    async def delete_transfer(self, transfer_id: UUID, user_id: UUID) -> bool: ...
 
 
 class TransferService:
     def __init__(
         self,
-        repository: TransferRepository,
-        account_repository: AccountRepository,
-        category_repository: CategoryRepository,
+        repository: TransferRepositoryProtocol,
+        account_repository: AccountLookupProtocol,
+        category_repository: CategoryLookupProtocol,
     ) -> None:
         self.repository = repository
         self.account_repository = account_repository

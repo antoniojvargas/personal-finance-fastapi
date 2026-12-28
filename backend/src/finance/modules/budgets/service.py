@@ -1,19 +1,38 @@
 from datetime import date
+from typing import Protocol
 from uuid import UUID
 
 from finance.core.errors import NotFound, ValidationError
 from finance.core.logging import get_logger
-from finance.modules.budgets.repository import BudgetRepository
-from finance.modules.categories.repository import CategoryRepository
+from finance.modules.budgets.models import Budget
+from finance.modules.categories.service import CategoryLookupProtocol
 
 logger = get_logger(__name__)
+
+
+class BudgetRepositoryProtocol(Protocol):
+    """Repository contract required by BudgetService."""
+
+    async def create(
+        self, user_id: UUID, category_id: UUID, month: date, limit_minor: int
+    ) -> Budget: ...
+
+    async def get_by_id(self, budget_id: UUID, user_id: UUID) -> Budget | None: ...
+
+    async def update(self, budget_id: UUID, user_id: UUID, limit_minor: int) -> Budget | None: ...
+
+    async def delete(self, budget_id: UUID, user_id: UUID) -> bool: ...
+
+    async def get_budget_with_spending(
+        self, user_id: UUID, month: date, user_tz: str = "UTC"
+    ) -> list[dict]: ...
 
 
 class BudgetService:
     def __init__(
         self,
-        repository: BudgetRepository,
-        category_repository: CategoryRepository,
+        repository: BudgetRepositoryProtocol,
+        category_repository: CategoryLookupProtocol,
     ) -> None:
         self.repository = repository
         self.category_repository = category_repository
