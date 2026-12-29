@@ -20,9 +20,9 @@ La app usa **magic link** por email (sin contraseñas) para autenticar al usuari
 | Auth | Magic link (email) + sesión Redis + cookie HttpOnly | — |
 | Email (dev) | Mailpit | — |
 | Tiempo real | WebSocket nativo FastAPI + Redis Pub/Sub | — |
-| Logging | structlog | — |
+| Logging / trazas | structlog + OpenTelemetry (consola / OTLP opcional) | — |
 | Calidad backend | ruff (lint + format) + mypy --strict | — |
-| Tests backend | pytest + pytest-asyncio + httpx + testcontainers | — |
+| Tests backend | pytest + pytest-asyncio + pytest-xdist + httpx + testcontainers + syrupy | — |
 | Frontend | React 19 + Vite + TypeScript + Tailwind 4 | — |
 | Estado cliente | TanStack Query + React Router 7 | — |
 | Formularios | React Hook Form + Zod | — |
@@ -36,7 +36,7 @@ La app usa **magic link** por email (sin contraseñas) para autenticar al usuari
 | Servicio | Puerto | Descripción |
 |---|---|---|
 | Frontend | 5173 | Aplicación React (Vite dev server) |
-| Backend API | 3000 | API FastAPI (health: `/api/health`, docs: `/api/docs`) |
+| Backend API | 3000 | API FastAPI (health: `/api/health`, `/api/health/live`, `/api/health/ready`, docs: `/api/docs`) |
 | PostgreSQL | 5432 | Base de datos principal |
 | Redis | 6379 | Caché, colas, sesiones, Pub/Sub |
 | Mailpit UI | 8025 | Interfaz web para ver emails de desarrollo |
@@ -98,26 +98,31 @@ La aplicación estará disponible en:
 | `make seed` | Poblar la base de datos con datos de demostración |
 | `make test` | Ejecutar tests backend con cobertura |
 | `make test-frontend` | Ejecutar tests frontend (Vitest) |
-| `make test-e2e` | Ejecutar tests E2E (Playwright) |
+| `make test-e2e` | Ejecutar tests E2E (Playwright) _(ver nota abajo: CI usa `docker-compose.e2e.yml` standalone)_ |
 | `make lint` | Ejecutar linters y typecheck (`ruff`, `mypy`, `eslint`) |
 | `make format` | Formatear código backend y frontend (`ruff format`, `prettier`) |
 | `make prod-up` | Levantar la pila de producción (`docker-compose.prod.yml`) |
 | `make prod-down` | Apagar y limpiar la pila de producción |
 | `make prod-logs` | Seguir los logs de la pila de producción |
+| `make smoke-prod` | Ejecutar el smoke test de producción (nginx + CSP + `critical-flow.spec.ts`) con secretos efímeros |
+
+> **Nota sobre `make test-e2e`:** el target del Makefile combina `docker-compose.yml` y `docker-compose.e2e.yml` esperando un servicio `e2e`. El arranque que valida el CI usa `docker-compose.e2e.yml` en solitario y ejecuta Playwright desde `e2e/` (ver sección [Pila E2E](#pila-e2e-playwright--docker-composee2eyml)).
 
 #### Comandos directos frecuentes
 
 ```bash
 # Backend (desde backend/)
 uv run ruff check . && uv run ruff format --check . && uv run mypy .
-uv run pytest --cov=finance --cov-report=term-missing --cov-branch
-uv run python -m finance.export_openapi   # Exportar backend/openapi.json
+uv run pytest -n auto --cov=finance --cov-report=term-missing --cov-branch
+uv run python -m finance.export_openapi          # Exportar backend/openapi.json
+uv run python -m finance.export_realtime_schema  # Exportar backend/realtime.schema.json
 
 # Frontend (desde backend/frontend/)
 npm run lint && npm run format:check && npm run typecheck
 npm run test:coverage
 npm run build:analyze                     # Generar reporte rollup-plugin-visualizer en dist/stats.html
 npm run generate:types                    # Regenerar src/api/types.ts desde ../openapi.json
+npm run generate:realtime-types           # Regenerar src/realtime/types.ts desde ../realtime.schema.json
 
 # E2E (desde e2e/)
 npm test
@@ -125,6 +130,7 @@ npm run test:smoke
 npm run report
 
 # Producción (desde la raíz)
+make smoke-prod                                                                   # Misma validación que CI (nginx + CSP)
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
 docker compose -f docker-compose.prod.yml --env-file .env.production stop worker backend
 docker compose -f docker-compose.prod.yml --env-file .env.production down -v
@@ -156,13 +162,13 @@ La suite E2E vive en `e2e/` y corre sobre **Chromium** contra un stack aislado d
 El helper `e2e/helpers/auth.ts` (`login(page, email)`) autentica pidiendo el magic link real desde `/login` y leyendo el enlace desde Mailpit (`GET /api/v1/messages`), probando así el flujo real de email sin endpoints de puerta trasera.
 
 ```bash
-# 1. Levantar la pila E2E
-docker compose -f docker-compose.e2e.yml up -d --build
+# 1. Levantar la pila E2E (exactamente como valida el CI)
+docker compose -f docker-compose.e2e.yml up -d --build --wait
 
 # 2. Instalar dependencias y navegador Chromium (primera vez)
 cd e2e
-npm install
-npx playwright install chromium
+npm ci
+npx playwright install --with-deps chromium
 
 # 3. Ejecutar toda la suite o solo @smoke
 npm test
@@ -176,35 +182,38 @@ cd ..
 docker compose -f docker-compose.e2e.yml down -v
 ```
 
-Specs incluidos en `e2e/tests/`:
-- `smoke.spec.ts` (`@smoke`): login visible, `/api/health` ok y `/api/ws` sin sesión rechazado.
-- `critical-flow.spec.ts`: login por email, crear cuenta, añadir y categorizar gasto, crear presupuesto y comprobar progreso.
-- `import.spec.ts`: importar fixture CSV, seguir progreso hasta el 100 %, verificar movimientos y reimportar con 0 insertados.
-- `realtime.spec.ts`: sincronización en tiempo real entre dos pestañas abiertas.
+Specs incluidos en `e2e/tests/` (6 archivos, **8 tests**):
+- `smoke.spec.ts` (`@smoke`, 3 tests): login visible, `/api/health` ok y `/api/ws` sin sesión rechazado.
+- `critical-flow.spec.ts` (1 test): login por email, crear cuenta, añadir y categorizar gasto, crear presupuesto, comprobar progreso y verificar cero violaciones de CSP (`e2e/fixtures/csp.ts`).
+- `import.spec.ts` (1 test): importar fixture CSV, seguir progreso hasta el 100 %, verificar movimientos y reimportar con 0 insertados.
+- `realtime.spec.ts` (1 test): sincronización en tiempo real entre dos pestañas abiertas.
+- `responsive.spec.ts` (1 test): tarjetas de movimientos en móvil e informes legibles sin overflow horizontal.
+- `accessibility.spec.ts` (1 test): cero violaciones WCAG 2.0/2.1 A/AA en login, movimientos, importaciones e informes.
 
 ### Pirámide de pruebas (4 capas)
 
-| Capa | Qué valida | Herramientas | Cobertura objetivo |
-|---|---|---|---|
-| **Unit** | Lógica pura sin I/O: validaciones, cálculos, reglas de negocio, serialización | `pytest`, `hypothesis` (property-based), `polyfactory` (fixtures) | ≥ 80 % líneas/ramas |
-| **Integración** | Interacción con BD, Redis, worker `arq`, email, WebSocket: rutas API reales contra contenedores reales | `pytest-asyncio`, `testcontainers` (PostgreSQL 16, Redis 7), `httpx.AsyncClient`, migraciones Alembic aplicadas 1× por sesión, transacciones con SAVEPOINT rollback | ≥ 80 % líneas/ramas |
-| **Contrato / API** | Esquema OpenAPI estable (`operationId`, `cookieAuth`, `ErrorResponse`), versión serializada en `backend/openapi.json`, test de regresión si el JSON versionado diverge | `uv run python -m finance.export_openapi`, `tests/test_openapi_schema.py` | 100 % compatibilidad |
-| **E2E** | Flujos críticos de usuario en navegador real: login magic-link, crear cuenta/transacción, importar CSV, ver progreso WS, presupuestos | `Playwright`, `docker-compose.e2e.yml`, `MSW` (mock API opcional), `Vitest` + `React Testing Library` (unitarios frontend) | Rutas principales (happy paths) |
+| Capa | Qué valida | Herramientas | Conteo actual | Cobertura objetivo |
+|---|---|---|---|---|
+| **Unit + Integración (backend)** | Lógica pura sin I/O (validaciones, cálculos, reglas, serialización) y rutas API reales contra PostgreSQL 16, Redis 7, worker `arq`, SMTP y WebSocket con migraciones Alembic y SAVEPOINT rollback | `pytest`, `pytest-asyncio`, `pytest-xdist`, `hypothesis`, `polyfactory`, `testcontainers`, `httpx.AsyncClient` | **336 tests** (incl. **21 snapshots**), **87.38 %** cobertura | ≥ 80 % líneas/ramas (`fail_under = 80`) |
+| **Frontend (unit + componentes)** | Cliente API, `money.ts`, hooks de Query, handlers de realtime y páginas por feature | `Vitest`, `React Testing Library`, `MSW` | **240 tests** en **16 archivos** | Umbrales en `vitest.config.ts`: `79 / 70 / 76 / 80` (stmt/branch/fn/line) |
+| **Contrato / API / Realtime** | Esquema OpenAPI (`backend/openapi.json`), esquema JSON del WebSocket (`backend/realtime.schema.json`), snapshots de endpoints, cookies y mensajes WS | `export_openapi`, `export_realtime_schema`, `syrupy`, `test_openapi_schema.py`, `test_realtime_schema.py`, `test_endpoint_snapshots.py`, `test_auth_cookie_contract_snapshots.py`, `test_websocket_contract_snapshots.py` | Incluidos en los **336 tests** backend | 100 % compatibilidad sin deriva |
+| **E2E** | Flujos críticos en navegador real: login magic-link, CRUD, importación CSV, tiempo real, responsive, accesibilidad y CSP | `Playwright`, `docker-compose.e2e.yml`, `docker-compose.prod-smoke.override.yml` | **8 tests** en **6 specs** | Rutas principales + smoke prod |
 
-> **Nota**: La cobertura combinada (unit + integración) se exige en **80 % líneas y ramas** (`fail_under = 80` en `pyproject.toml`). El reporte HTML se genera en `backend/htmlcov/index.html`.
+> **Nota**: La cobertura combinada (unit + integración) del backend se exige en **80 % líneas y ramas** (`fail_under = 80` en `backend/pyproject.toml`; último run CI: **87.38 %**). El reporte HTML se genera en `backend/htmlcov/index.html`.
 
 ### CI y protección de `main`
 
 El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre en cada `push` y `pull_request` hacia `main` con `permissions: contents: read`, `concurrency` (`cancel-in-progress: true`) y `timeout-minutes` por job:
 
-| Check requerido | Job | Qué valida |
-|---|---|---|
-| `Lint & Typecheck` | `lint` | `ruff check`, `ruff format --check`, `mypy`, `npm run lint`, `npm run format:check`, `npm run typecheck` |
-| `Backend tests` | `backend-test` | `pytest` con cobertura sobre servicios Postgres y Redis |
-| `Frontend tests & build` | `frontend-test` | `vitest` con cobertura, `npm run build` y deriva de tipos OpenAPI (`generate:types` + `git diff --exit-code`) |
-| `Security audit` | `audit` | `pip-audit` sobre `uv export` y `npm audit --audit-level=high` |
-| `E2E tests (Playwright)` | `e2e` | `docker-compose.e2e.yml up --wait`, suite Playwright, artefactos solo si falla y `down -v` siempre |
-| `Build production images` | `build-prod-images` | Valida `docker-compose.prod.yml`, construye imágenes `.prod` y verifica usuario no root y healthchecks en ejecución |
+| Check | Job | Requerido en `main` | Qué valida |
+|---|---|---|---|
+| `Lint & Typecheck` | `lint` | Sí | `ruff check`, `ruff format --check`, `mypy`, `npm run lint`, `npm run format:check`, `npm run typecheck` |
+| `Backend tests` | `backend-test` | Sí | `pytest -n auto` con cobertura sobre servicios Postgres 16 y Redis 7 (**336 tests / 21 snapshots**) |
+| `Frontend tests & build` | `frontend-test` | Sí | `vitest` con cobertura (**240 tests**), `npm run build` y deriva de tipos OpenAPI (`generate:types`) y realtime (`generate:realtime-types`) |
+| `Security audit` | `audit` | Sí | `pip-audit` sobre `uv export` y `npm audit --audit-level=high` |
+| `E2E tests (Playwright)` | `e2e` | Sí | `docker compose -f docker-compose.e2e.yml up -d --build --wait`, suite Playwright (**8 tests**), artefactos solo si falla y `down -v` siempre |
+| `Build production images` | `build-prod-images` | No | Valida `docker-compose.prod.yml`, construye imágenes `.prod` (caché BuildKit `type=gha`), reporta tamaños, verifica ausencia de build tools (`uv`, `gcc`, `pip`...), usuario no root y healthchecks en ejecución |
+| `Prod smoke (nginx + CSP)` | `prod-smoke` | No | Carga las imágenes `.prod`, levanta `docker-compose.prod.yml` + `docker-compose.prod-smoke.override.yml` (Mailpit) con secretos efímeros, verifica cabecera `Content-Security-Policy` y ejecuta `critical-flow.spec.ts` contra `http://localhost:8080` |
 
 #### Política de protección de la rama `main`
 
@@ -250,11 +259,13 @@ EOF
 
 La pila `finance-prod` no usa *bind mounts* y separa el tráfico en dos redes: `finance-internal` (`internal: true`, sin salida a internet ni puertos publicados) para `postgres`, `redis`, `migrate`, `backend` y `worker`, y `finance-proxy` (`172.28.0.0/24`) entre `frontend` (nginx no root en `:8080`) y `backend` (`uvicorn` con `--proxy-headers --forwarded-allow-ips 172.28.0.0/24`).
 
-- **Imágenes multi-stage no root**: `backend/Dockerfile.prod` (UID `10001`, `PYTHONDONTWRITEBYTECODE=1`, incluye `alembic` para `migrate`) y `backend/frontend/Dockerfile.prod` (`nginxinc/nginx-unprivileged`, UID `101`, gzip, CSP, fallback SPA y caché `immutable` solo en `/assets/`).
+- **Imágenes multi-stage no root fijadas por digest**: `backend/Dockerfile.prod` (UID `10001`, sin `uv`/compiladores/`pip`, `PYTHONDONTWRITEBYTECODE=1`, incluye `alembic` para `migrate`) y `backend/frontend/Dockerfile.prod` (`nginxinc/nginx-unprivileged`, UID `101`, gzip, CSP, fallback SPA y caché `immutable` solo en `/assets/`). Ver [`docs/perf/docker-image-sizes.md`](docs/perf/docker-image-sizes.md).
+- **Límites y escalado**: todos los servicios definen `stop_grace_period` y límites de CPU y memoria (`deploy.resources.limits`). `backend` y `worker` pueden escalarse por separado (`--scale worker=3`); ver [`docs/scaling.md`](docs/scaling.md).
 - **Migraciones**: servicio `migrate` de una sola ejecución (`alembic upgrade head`, `restart: "no"`); `backend` y `worker` esperan a `service_completed_successfully`.
 - **Volumen compartido**: `imports_data:/data/uploads` en `backend` y `worker`.
 - **Secretos**: archivos en `./secrets/` montados como Docker secrets y leídos vía `*_FILE` (`postgres_password`, `database_url`, `secret_key`, `smtp_password`).
 - **Apagado ordenado**: la API cierra los WebSocket con código `1001`, Redis Pub/Sub y el engine SQLAlchemy; el worker espera hasta `25s` al lote en curso ante `SIGTERM` (`stop_grace_period: 30s`) y confirma cada lote en BD.
+- **Smoke test de producción**: `make smoke-prod` reproduce localmente el job `Prod smoke (nginx + CSP)` de CI usando `docker-compose.prod-smoke.override.yml` y secretos efímeros.
 
 #### Verificación local
 
