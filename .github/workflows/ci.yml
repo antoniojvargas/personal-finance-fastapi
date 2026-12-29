@@ -16,6 +16,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
 jobs:
   lint:
     name: Lint & Typecheck
@@ -23,22 +27,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up backend
+        uses: ./.github/actions/setup-backend
         with:
-          python-version: "3.12"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
-
-      - name: Install backend dependencies
-        working-directory: backend
-        run: uv sync --frozen --no-default-groups --group lint --group test
+          python-version: ${{ env.PYTHON_VERSION }}
+          sync-args: --no-default-groups --group lint --group test
 
       - name: Run ruff check
         working-directory: backend
@@ -52,16 +47,11 @@ jobs:
         working-directory: backend
         run: uv run --no-sync mypy .
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up frontend
+        uses: ./.github/actions/setup-frontend
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: backend/frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: backend/frontend
-        run: npm ci --legacy-peer-deps
+          node-version: ${{ env.NODE_VERSION }}
+          install-command: npm ci --legacy-peer-deps
 
       - name: Run frontend lint
         working-directory: backend/frontend
@@ -117,22 +107,13 @@ jobs:
       FRONTEND_URL: http://localhost:5173
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up backend
+        uses: ./.github/actions/setup-backend
         with:
-          python-version: "3.12"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
-
-      - name: Install backend dependencies
-        working-directory: backend
-        run: uv sync --frozen --no-default-groups --group test
+          python-version: ${{ env.PYTHON_VERSION }}
+          sync-args: --no-default-groups --group test
 
       - name: Run pytest with coverage
         working-directory: backend
@@ -144,18 +125,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up frontend
+        uses: ./.github/actions/setup-frontend
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: backend/frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: backend/frontend
-        run: npm ci --legacy-peer-deps
+          node-version: ${{ env.NODE_VERSION }}
+          install-command: npm ci --legacy-peer-deps
 
       - name: Run frontend tests with coverage
         working-directory: backend/frontend
@@ -183,18 +159,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up backend
+        uses: ./.github/actions/setup-backend
         with:
-          python-version: "3.12"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Export locked backend requirements
         working-directory: backend
@@ -205,9 +175,10 @@ jobs:
         run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --strict
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: ./.github/actions/setup-frontend
         with:
-          node-version: "22"
+          node-version: ${{ env.NODE_VERSION }}
+          cache-npm: "false"
 
       - name: Run npm audit (high+)
         working-directory: backend/frontend
@@ -219,22 +190,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Playwright
+        uses: ./.github/actions/setup-playwright
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
-
-      - name: Install E2E dependencies
-        working-directory: e2e
-        run: npm ci
-
-      - name: Install Playwright Chromium
-        working-directory: e2e
-        run: npx playwright install --with-deps chromium
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Start E2E stack
         run: docker compose -f docker-compose.e2e.yml up -d --build --wait
@@ -249,7 +210,7 @@ jobs:
 
       - name: Upload Playwright artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-e2e-artifacts
           path: |
@@ -267,16 +228,33 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Validate production Compose config
         run: docker compose -f docker-compose.prod.yml --env-file .env.production.example config --quiet
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
       - name: Build backend production image
-        run: docker build -f backend/Dockerfile.prod -t finance-backend:prod backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: backend
+          file: backend/Dockerfile.prod
+          load: true
+          tags: finance-backend:prod
+          cache-from: type=gha,scope=backend-prod
+          cache-to: type=gha,mode=max,scope=backend-prod
 
       - name: Build frontend production image
-        run: docker build -f backend/frontend/Dockerfile.prod -t finance-frontend:prod backend/frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: backend/frontend
+          file: backend/frontend/Dockerfile.prod
+          load: true
+          tags: finance-frontend:prod
+          cache-from: type=gha,scope=frontend-prod
+          cache-to: type=gha,mode=max,scope=frontend-prod
 
       - name: Verify non-root user and HEALTHCHECK metadata
         run: |
@@ -351,3 +329,96 @@ jobs:
         run: |
           docker rm -f ci-frontend ci-backend ci-redis ci-pg 2>/dev/null || true
           docker network rm ci-prod-smoke 2>/dev/null || true
+
+  prod-smoke:
+    name: Prod smoke (nginx + CSP)
+    needs: build-prod-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: docker-compose.prod.yml:docker-compose.prod-smoke.override.yml
+      POSTGRES_USER: finance
+      POSTGRES_DB: finance
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USER: smoke
+      MAIL_FROM: noreply@finance.local
+      FRONTEND_URL: http://localhost:8080
+      FRONTEND_PORT: "8080"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Load backend production image from BuildKit cache
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: backend
+          file: backend/Dockerfile.prod
+          load: true
+          tags: finance-backend:prod
+          cache-from: type=gha,scope=backend-prod
+
+      - name: Load frontend production image from BuildKit cache
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: backend/frontend
+          file: backend/frontend/Dockerfile.prod
+          load: true
+          tags: finance-frontend:prod
+          cache-from: type=gha,scope=frontend-prod
+
+      - name: Set up Playwright
+        uses: ./.github/actions/setup-playwright
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Generate ephemeral smoke secrets
+        run: |
+          mkdir -p secrets
+          printf 'smoke-postgres-pass' > secrets/postgres_password
+          printf 'postgresql+asyncpg://finance:smoke-postgres-pass@postgres:5432/finance' > secrets/database_url
+          printf 'smoke-secret-key-at-least-32-characters-long' > secrets/secret_key
+          printf 'smoke-smtp-pass' > secrets/smtp_password
+          chmod 644 secrets/*
+
+      - name: Validate merged production smoke Compose config
+        run: docker compose config --quiet
+
+      - name: Start production stack with smoke override
+        run: docker compose up -d --no-build --wait
+
+      - name: Verify nginx serves Content-Security-Policy header
+        run: |
+          headers=$(curl -fsSI http://localhost:8080/)
+          echo "$headers"
+          echo "$headers" | grep -iq '^content-security-policy:'
+
+      - name: Run critical-flow against nginx with CSP enforcement
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: http://localhost:8080
+          E2E_MAILPIT_URL: http://localhost:8025
+        run: npx playwright test tests/critical-flow.spec.ts
+
+      - name: Print prod-smoke container logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+
+      - name: Upload prod-smoke Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: prod-smoke-playwright-artifacts
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7
+
+      - name: Tear down prod-smoke stack and secrets
+        if: always()
+        run: |
+          docker compose down -v || true
+          rm -rf secrets

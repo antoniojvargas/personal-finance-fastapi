@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/csp';
 import { login } from '../helpers/auth';
 
 test.describe('Critical user flow', () => {
