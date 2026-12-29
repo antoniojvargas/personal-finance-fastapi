@@ -44,6 +44,7 @@ test = [
     "hypothesis>=6.98.0",
     "polyfactory>=3.0.0",
     "syrupy>=7.0.4",
+    "pytest-xdist>=3.9.0",
 ]
 lint = [
     "ruff>=0.6.0",

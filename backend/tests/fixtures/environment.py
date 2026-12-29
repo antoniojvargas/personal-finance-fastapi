@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 import pytest_asyncio
@@ -17,6 +18,27 @@ from testcontainers.redis import RedisContainer
 from finance.core.config import clear_settings_cache
 
 SLOW_CALLBACK_DURATION_SECONDS = 0.05
+_MAX_REDIS_DB_INDEX = 15
+
+
+def worker_redis_db_index(worker_id: str) -> int:
+    """Map pytest-xdist worker id to a dedicated Redis DB index."""
+    if worker_id == "master":
+        return 0
+    if worker_id.startswith("gw") and worker_id[2:].isdigit():
+        index = int(worker_id[2:]) + 1
+        if index > _MAX_REDIS_DB_INDEX:
+            raise ValueError(
+                f"Worker {worker_id!r} exceeds default Redis DB limit (0..{_MAX_REDIS_DB_INDEX})"
+            )
+        return index
+    raise ValueError(f"Unsupported pytest-xdist worker_id: {worker_id!r}")
+
+
+def with_redis_db(url: str, db_index: int) -> str:
+    """Return a Redis URL pointing to ``db_index`` while preserving auth/host/query."""
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, f"/{db_index}", parts.query, parts.fragment))
 
 
 def get_docker_compose_urls() -> tuple[str | None, str | None]:
@@ -101,8 +123,8 @@ def redis_container() -> Generator[RedisContainer | None, None, None]:
 
 
 @pytest.fixture(scope="session")
-def redis_url(redis_container: RedisContainer | None) -> str:
-    """Get Redis URL from container or docker-compose."""
+def base_redis_url(redis_container: RedisContainer | None) -> str:
+    """Get base Redis URL from container, env vars, or docker-compose."""
     _, compose_redis_url = get_docker_compose_urls()
     if compose_redis_url:
         return compose_redis_url
@@ -112,12 +134,22 @@ def redis_url(redis_container: RedisContainer | None) -> str:
     return f"redis://{redis_container.get_container_host_ip()}:{redis_container.get_exposed_port(6379)}/0"
 
 
+@pytest.fixture(scope="session")
+def redis_url(base_redis_url: str, worker_id: str) -> str:
+    """Get a per-worker Redis URL isolated by logical DB index."""
+    return with_redis_db(base_redis_url, worker_redis_db_index(worker_id))
+
+
 @pytest.fixture(scope="session", autouse=True)
-def setup_settings(database_url: str, redis_url: str) -> Generator[None, None, None]:
-    """Configure settings for tests."""
+def setup_settings(
+    database_url: str, redis_url: str, worker_id: str
+) -> Generator[None, None, None]:
+    """Configure settings for tests with per-worker DB, Redis DB, and upload dir."""
     os.environ["DATABASE_URL"] = database_url
     os.environ["REDIS_URL"] = redis_url
-    os.environ["IMPORT_UPLOAD_DIR"] = str(Path(tempfile.gettempdir()) / "finance-test-uploads")
+    os.environ["IMPORT_UPLOAD_DIR"] = str(
+        Path(tempfile.gettempdir()) / f"finance-test-uploads-{worker_id}"
+    )
     clear_settings_cache()
     yield
     clear_settings_cache()
