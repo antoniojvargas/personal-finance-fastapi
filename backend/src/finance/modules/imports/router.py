@@ -257,6 +257,7 @@ async def create_import(
                     "process_csv_import",
                     job_id=job_id,
                     trace_context=trace_context,
+                    _job_id=f"import:{job_id}",
                     _queue_name="finance",
                 )
             else:
@@ -266,6 +267,7 @@ async def create_import(
                         "process_csv_import",
                         job_id=job_id,
                         trace_context=trace_context,
+                        _job_id=f"import:{job_id}",
                         _queue_name="finance",
                     )
                 finally:
