@@ -50,5 +50,6 @@ docker build -f backend/Dockerfile.prod -t finance-backend:after backend
 docker image inspect finance-backend:after --format '{{.Size}}'
 
 # Comparación legible
-docker images --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}" finance-backend:before finance-backend:after
+docker images --format "{{.Repository}}:{{.Tag}}\t{{.Size}}" finance-backend:before
+docker images --format "{{.Repository}}:{{.Tag}}\t{{.Size}}" finance-backend:after
 ```

@@ -259,8 +259,8 @@ jobs:
       - name: Verify image sizes and absence of build tools in backend runtime
         run: |
           set -euo pipefail
-          docker images --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}" finance-backend:prod finance-frontend:prod
           for image in finance-backend:prod finance-frontend:prod; do
+            docker images --format "{{.Repository}}:{{.Tag}}\t{{.Size}}" "$image"
             bytes=$(docker image inspect --format '{{.Size}}' "$image")
             echo "$image size_bytes=$bytes"
           done
