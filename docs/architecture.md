@@ -27,20 +27,30 @@ The application follows a strict layered architecture with clear separation of c
 ```
 backend/src/finance/
 ├── core/                 # Cross-cutting concerns
-│   ├── config.py         # Settings management & *_FILE Docker secrets
+│   ├── app_factory.py    # create_app(settings), middleware order & lifespan
+│   ├── clock.py          # Injectable UTC Clock protocol (ADR 0001)
+│   ├── config.py         # Settings management, pools & *_FILE Docker secrets
 │   ├── cookies.py        # Standardized HttpOnly session cookie helpers
+│   ├── deps.py           # Typed FastAPI dependencies (SessionDep, ClockDep…)
+│   ├── domain_rules.py   # Pure domain rules without I/O
 │   ├── errors.py         # Application errors & handlers
 │   ├── event_publisher.py# Redis Pub/Sub publisher for ledger events
-│   ├── health.py         # Dependency health checks (Postgres + Redis)
-│   ├── logging.py        # Structured logging (structlog)
+│   ├── events.py         # Session outbox & post-commit callbacks (ADR 0005)
+│   ├── health.py         # /api/health, /live, /ready & worker heartbeat
+│   ├── logging.py        # Structured logging (structlog) + trace_id
 │   ├── mail.py           # SMTP / InMemory magic-link mailer
 │   ├── middleware.py     # Request ID, access log, security headers
-│   ├── money.py          # Immutable Money value object (minor units)
+│   ├── money.py          # Immutable Money value object (minor units, ADR 0002)
+│   ├── openapi.py        # Stable operationId generation
 │   ├── ratelimit.py      # Redis rate limiting helpers
-│   └── sessions.py       # Redis-backed sessions with SHA-256 keys & GETEX
+│   ├── realtime_schema.py# Pydantic WebSocket contract & JSON Schema export
+│   ├── security.py       # Token/password hashing utilities
+│   ├── sessions.py       # Redis sessions with SHA-256 keys & GETEX (ADR 0004)
+│   └── telemetry.py      # OpenTelemetry tracing (console / OTLP optional)
 ├── db/                   # Database setup
-│   ├── engine.py         # Async engine, session management, close_db()
-│   └── base.py           # Declarative base, UUID v7 & timestamp mixins
+│   ├── engine.py         # Async engine, session management, pool config
+│   ├── base.py           # Declarative base, UUID v7 & timestamp mixins
+│   └── time.py           # SQL AT TIME ZONE helper (ADR 0001)
 ├── modules/              # Feature modules (each self-contained)
 │   ├── auth/
 │   ├── accounts/
@@ -51,18 +61,112 @@ backend/src/finance/
 │   ├── imports/
 │   ├── reports/
 │   └── websocket/        # /api/ws real-time endpoint (1001 on shutdown)
-│       ├── models.py     # SQLAlchemy models
+│       ├── models.py     # SQLAlchemy models (when applicable)
 │       ├── schemas.py    # Pydantic request/response models
 │       ├── repository.py # Data access (ONLY SQLAlchemy here)
-│       ├── service.py    # Business logic (NO SQLAlchemy)
+│       ├── service.py    # Business logic (Protocol-injected repos)
 │       └── router.py     # HTTP / WebSocket endpoints
 ├── worker/               # Background jobs (arq)
-│   ├── jobs.py           # Batched CSV import job & resource cleanup
-│   └── settings.py       # Worker configuration (queue, timeout, shutdown)
-└── main.py               # FastAPI app factory & graceful shutdown lifespan
+│   ├── jobs.py           # Resumable CSV import job, orphan cleanup & heartbeat
+│   └── settings.py       # Worker configuration (queue, cron, shutdown)
+├── export_openapi.py     # Exports backend/openapi.json
+├── export_realtime_schema.py # Exports backend/realtime.schema.json
+└── main.py               # Entrypoint delegating to core.app_factory.create_app()
 ```
 
+## Estructura de módulos
+
+```mermaid
+flowchart LR
+    subgraph FE["Frontend (backend/frontend/src)"]
+        FAuth["features/auth"]
+        FDash["features/dashboard"]
+        FAcc["features/accounts"]
+        FTx["features/transactions"]
+        FBud["features/budgets"]
+        FImp["features/imports"]
+        FRep["features/reports"]
+        RT["realtime/handlers.ts"]
+        API["api/client.ts & keys.ts"]
+    end
+
+    subgraph BE["Backend API (backend/src/finance)"]
+        Factory["core/app_factory.py & deps.py"]
+        Auth["modules/auth"]
+        Acc["modules/accounts"]
+        Tx["modules/transactions"]
+        Trf["modules/transfers"]
+        Cat["modules/categories"]
+        Bud["modules/budgets"]
+        Imp["modules/imports"]
+        Rep["modules/reports"]
+        WS["modules/websocket"]
+        Core["core/ (clock, money, events, sessions, telemetry)"]
+        DB["db/ (engine, base, time)"]
+    end
+
+    subgraph BG["Worker (arq)"]
+        Worker["worker/jobs.py & settings.py"]
+    end
+
+    subgraph Infra["Infraestructura"]
+        PG[("PostgreSQL 16")]
+        RD[("Redis 7")]
+        FS[("imports_data (/data/uploads)")]
+        SMTP["SMTP / Mailpit"]
+    end
+
+    FAuth & FDash & FAcc & FTx & FBud & FImp & FRep --> API
+    RT --> API
+    API -->|HTTPS / REST| Factory
+    RT -->|WebSocket /api/ws| WS
+
+    Factory --> Auth & Acc & Tx & Trf & Cat & Bud & Imp & Rep & WS
+    Trf --> Tx
+    Trf --> Acc
+    Bud --> Tx
+    Imp --> Acc
+    Rep --> Tx
+    Auth & Acc & Tx & Trf & Cat & Bud & Imp & Rep --> Core
+    Auth & Acc & Tx & Trf & Cat & Bud & Imp & Rep --> DB
+
+    DB --> PG
+    Auth --> SMTP
+    Core --> RD
+    WS --> RD
+    Imp -->|after_commit arq enqueue| RD
+    Imp --> FS
+
+    RD -->|cola finance| Worker
+    Worker --> FS
+    Worker --> PG
+    Worker -->|Pub/Sub & heartbeat| RD
+```
+
+| Módulo | Responsabilidad | Tablas / estado propio |
+|---|---|---|
+| `auth` | Magic link por email, verificación `POST`, logout y `/api/auth/me` | `users`, `login_tokens`, sesiones Redis |
+| `accounts` | CRUD de cuentas bancarias con saldo agregado en una sola consulta SQL | `accounts` |
+| `transactions` | Movimientos con filtro por cuenta/fecha/búsqueda (`pg_trgm`) y eventos outbox | `transactions` |
+| `transfers` | Pares de movimientos enlazados entre cuentas sin conversión FX implícita | `transactions.transfer_id` |
+| `categories` | Categorías de ingreso/gasto y reglas regex/texto (`rule_engine.py`) | `categories`, `category_rules` |
+| `budgets` | Presupuestos mensuales evaluados en la zona horaria del usuario | `budgets` |
+| `imports` | Preview y creación de `ImportJob`; encolado post-commit hacia `arq` | `import_jobs`, `/data/uploads` |
+| `reports` | Gasto por categoría y cashflow mensual aislados por divisa | Consultas agregadas sobre `transactions` |
+| `websocket` | `/api/ws` autenticado por cookie, contrato Pydantic (`core/realtime_schema.py`) | Suscripción Redis Pub/Sub (`import:*`, `ledger:*`) |
+
 ## Key Design Decisions
+
+Las decisiones arquitectónicas principales están registradas como ADRs en [`docs/adr/`](adr/):
+
+| ADR | Decisión |
+|---|---|
+| [ADR 0001](adr/0001-user-timezone-and-injectable-clock.md) | Reloj inyectable y límites de mes en la zona horaria del usuario |
+| [ADR 0002](adr/0002-money-in-minor-units.md) | Dinero en unidades menores y aislamiento estricto de divisas |
+| [ADR 0003](adr/0003-magic-link-post-verification.md) | Autenticación sin contraseñas con verificación de magic link por POST |
+| [ADR 0004](adr/0004-redis-sessions.md) | Sesiones revocables en Redis con hash SHA-256 y TTL deslizante |
+| [ADR 0005](adr/0005-post-commit-outbox.md) | Outbox en memoria tras `commit` y único commit por petición |
+| [ADR 0006](adr/0006-idempotent-resumable-csv-imports.md) | Importación CSV idempotente, reanudable y con exclusión multi-worker |
 
 ### Money Handling & Currency Isolation
 - **Never use `float`** for money. All amounts are stored as signed integers in minor units (cents, eurocents, yen, etc.): positive = income, negative = expense.
@@ -236,10 +340,10 @@ On each authenticated request (HTTP or WebSocket handshake):
   ordinal_key = (booked_on_iso, amount_minor, normalized_description)
   import_hash = SHA-256(booked_on_iso, amount_minor, normalized_description, ordinal)
   ```
-- `normalized_description` is lowercased with collapsed whitespace; `ordinal` is the zero-based occurrence counter for that exact `(date, amount_minor, description)` tuple within the CSV file (`seen_keys` spans all 500-row batches in the job).
-- **Why ordinal matters**: two identical coffees at the same café for the same amount on the same day receive `ordinal=0` and `ordinal=1`, yielding distinct hashes so both are imported. Re-importing the exact same CSV regenerates `ordinal=0` and `ordinal=1`, hitting `UNIQUE (account_id, import_hash)` via PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` → **0 inserted, 2 duplicates**.
-- `imports/router.py` commits the `ImportJob` row before enqueueing onto ARQ queue `"finance"`, avoiding a race where the worker reads a not-yet-committed job.
-- The worker commits after every 500-row batch so completed work persists even if graceful shutdown interrupts a large import.
+- `normalized_description` is lowercased with collapsed whitespace; `ordinal` is the 1-based occurrence counter for that exact `(date, amount_minor, description)` tuple within the CSV file (`seen_keys` spans all 500-row batches in the job).
+- **Why ordinal matters**: two identical coffees at the same café for the same amount on the same day receive `ordinal=1` and `ordinal=2`, yielding distinct hashes so both are imported. Re-importing the exact same CSV regenerates `ordinal=1` and `ordinal=2`, hitting `UNIQUE (account_id, import_hash)` via PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` → **0 inserted, 2 duplicates**.
+- `imports/router.py` schedules enqueueing onto ARQ queue `"finance"` via `enqueue_after_commit` with `_job_id=f"import:{job_id}"`, avoiding both premature reads before commit and duplicate queue entries.
+- The worker holds a session-level PostgreSQL advisory lock (`pg_try_advisory_lock`) across all per-batch commits, records `last_committed_batch` atomically with each 500-row batch, recomputes counters from PostgreSQL on completion, and deletes the uploaded CSV on terminal outcomes (with an hourly orphan-cleanup cron for files older than 24h). See [ADR 0006](adr/0006-idempotent-resumable-csv-imports.md) and [`scaling.md`](scaling.md).
 
 ### Real-time (WebSocket & Redis Pub/Sub)
 - WebSocket endpoint `/api/ws` (`modules/websocket/router.py`) authenticates with the same `session` cookie and validates the `Origin` header against `FRONTEND_URL` (rejects missing/invalid origin or unauthenticated requests).
