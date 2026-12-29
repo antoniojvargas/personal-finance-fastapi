@@ -16,7 +16,7 @@ from tests.fixtures.environment import with_redis_db, worker_redis_db_index
 
 
 @pytest.mark.parametrize(
-    ("worker_id", "expected"),
+    ("wid", "expected"),
     [
         ("master", 0),
         ("gw0", 1),
@@ -24,8 +24,8 @@ from tests.fixtures.environment import with_redis_db, worker_redis_db_index
         ("gw14", 15),
     ],
 )
-def test_worker_redis_db_index_maps_workers(worker_id: str, expected: int) -> None:
-    assert worker_redis_db_index(worker_id) == expected
+def test_worker_redis_db_index_maps_workers(wid: str, expected: int) -> None:
+    assert worker_redis_db_index(wid) == expected
 
 
 @pytest.mark.parametrize("bad_worker", ["gw15", "gw99", "worker-1"])
