@@ -1,0 +1,43 @@
+name: Set up frontend (Node + npm)
+description: Install Node.js with optional npm caching and dependency installation.
+
+inputs:
+  node-version:
+    description: Node.js version to install
+    required: false
+    default: "22"
+  working-directory:
+    description: Directory containing package-lock.json
+    required: false
+    default: backend/frontend
+  cache-npm:
+    description: Whether to enable actions/setup-node npm caching
+    required: false
+    default: "true"
+  install-command:
+    description: Install command to run in working-directory (skipped when empty)
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js (cached)
+      if: inputs.cache-npm == 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+    - name: Set up Node.js
+      if: inputs.cache-npm != 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install Node.js dependencies
+      if: inputs.install-command != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: ${{ inputs.install-command }}
