@@ -18,6 +18,7 @@ services:
   postgres:
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     restart: unless-stopped
+    stop_grace_period: 30s
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -35,6 +36,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "1.0"
           memory: 512m
     networks:
       - finance-internal
@@ -42,6 +44,7 @@ services:
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
+    stop_grace_period: 15s
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -54,6 +57,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "0.5"
           memory: 256m
     networks:
       - finance-internal
@@ -64,6 +68,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     restart: "no"
+    stop_grace_period: 15s
     command: ["alembic", "upgrade", "head"]
     environment:
       DATABASE_URL_FILE: /run/secrets/database_url
@@ -75,6 +80,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "0.5"
           memory: 256m
     networks:
       - finance-internal
@@ -85,6 +91,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     restart: unless-stopped
+    stop_grace_period: 30s
     environment:
       <<: *backend-env
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
@@ -117,6 +124,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "1.0"
           memory: 512m
     networks:
       - finance-internal
@@ -154,6 +162,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "1.0"
           memory: 512m
     networks:
       - finance-internal
@@ -164,6 +173,7 @@ services:
       context: ./backend/frontend
       dockerfile: Dockerfile.prod
     restart: unless-stopped
+    stop_grace_period: 15s
     environment:
       API_UPSTREAM: http://backend:3000
     ports:
@@ -180,6 +190,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "0.5"
           memory: 128m
     networks:
       - finance-proxy
