@@ -1,8 +1,10 @@
 # Development Dockerfile for backend
-FROM python:3.12-slim AS base
+FROM ghcr.io/astral-sh/uv:0.11.16@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d AS uv
 
-# Install uv from astral-sh
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS base
+
+# Install uv from pinned astral-sh image
+COPY --from=uv /uv /uvx /usr/local/bin/
 
 # Set working directory
 WORKDIR /app

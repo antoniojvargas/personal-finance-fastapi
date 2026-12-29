@@ -1,4 +1,4 @@
-.PHONY: help up down logs migrate revision seed test test-frontend test-e2e lint format
+.PHONY: help up down logs migrate revision seed test test-frontend test-e2e lint format prod-up prod-down prod-logs smoke-prod
 
 # Default target
 help:
@@ -14,6 +14,7 @@ help:
 	@echo "  test-e2e        - Run E2E tests"
 	@echo "  lint            - Run linters (backend + frontend)"
 	@echo "  format          - Format code (backend + frontend)"
+	@echo "  smoke-prod      - Run production smoke test (nginx + CSP) with ephemeral secrets"
 
 # Development environment
 up:
@@ -72,3 +73,27 @@ prod-down:
 
 prod-logs:
 	docker compose -f docker-compose.prod.yml logs -f
+
+smoke-prod:
+	@set -eu; \
+	if [ -d secrets ]; then \
+		echo "ERROR: ./secrets already exists; move it aside before running make smoke-prod." >&2; \
+		exit 1; \
+	fi; \
+	export COMPOSE_FILE=docker-compose.prod.yml:docker-compose.prod-smoke.override.yml; \
+	export POSTGRES_USER=finance POSTGRES_DB=finance SMTP_HOST=mailpit SMTP_PORT=1025 SMTP_USER=smoke MAIL_FROM=noreply@finance.local FRONTEND_URL=http://localhost:8080 FRONTEND_PORT=8080; \
+	cleanup() { \
+		docker compose down -v >/dev/null 2>&1 || true; \
+		rm -rf secrets; \
+	}; \
+	trap cleanup EXIT INT TERM; \
+	mkdir -p secrets; \
+	printf 'smoke-postgres-pass' > secrets/postgres_password; \
+	printf 'postgresql+asyncpg://finance:smoke-postgres-pass@postgres:5432/finance' > secrets/database_url; \
+	printf 'smoke-secret-key-at-least-32-characters-long' > secrets/secret_key; \
+	printf 'smoke-smtp-pass' > secrets/smtp_password; \
+	chmod 644 secrets/*; \
+	docker compose config --quiet; \
+	docker compose up -d --build --wait; \
+	curl -fsSI http://localhost:8080/ | grep -iq '^content-security-policy:'; \
+	(cd e2e && E2E_BASE_URL=http://localhost:8080 E2E_MAILPIT_URL=http://localhost:8025 npx playwright test tests/critical-flow.spec.ts)

@@ -5,7 +5,8 @@ import csv
 import hashlib
 import json
 import re
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
@@ -13,7 +14,7 @@ from uuid import UUID
 
 import chardet
 import redis.asyncio as redis
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -942,6 +943,52 @@ async def process_csv_import(
 
 async def _run_process_csv_import(ctx: object, job_id: str) -> ImportResult:
     session_factory = await get_worker_engine()
+    async with _acquire_import_job_lock(job_id) as acquired:
+        if not acquired:
+            logger.info("import_job_locked_by_another_worker", job_id=job_id)
+            return {"status": "skipped", "reason": "Job is already locked by another worker"}
+        return await _execute_locked_csv_import(ctx, session_factory, job_id)
+
+
+def import_job_lock_key(job_id: str) -> int:
+    """Compute a stable signed 64-bit PostgreSQL advisory lock key for an import job."""
+    digest = hashlib.blake2b(f"finance:import:{job_id}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, byteorder="big", signed=True)
+
+
+@asynccontextmanager
+async def _acquire_import_job_lock(job_id: str) -> AsyncIterator[bool]:
+    """Acquire a non-blocking session-level PostgreSQL advisory lock for job_id.
+
+    Unlike row-level ``SELECT ... FOR UPDATE`` (which is released on the first
+    per-batch ``commit()``), a session-level advisory lock stays held across
+    every batch commit and is automatically released by PostgreSQL if the worker
+    process crashes or drops its connection.
+    """
+    if _engine is None:
+        raise RuntimeError("Worker engine is not initialized")
+
+    lock_key = import_job_lock_key(job_id)
+    async with _engine.connect() as raw_conn:
+        lock_conn = await raw_conn.execution_options(isolation_level="AUTOCOMMIT")
+        acquired = bool(
+            await lock_conn.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key})
+        )
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                with suppress(Exception):
+                    await lock_conn.execute(
+                        text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key}
+                    )
+
+
+async def _execute_locked_csv_import(
+    ctx: object,
+    session_factory: async_sessionmaker[AsyncSession],
+    job_id: str,
+) -> ImportResult:
     resolved_file_path: Path | None = None
     terminal_cleanup_done = False
 
