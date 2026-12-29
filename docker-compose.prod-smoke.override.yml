@@ -1,0 +1,68 @@
+# Test-only override for docker-compose.prod.yml used by the CI prod-smoke job.
+# Adds Mailpit on the internal network so the production backend can send real
+# magic-link emails without an external SMTP server.
+
+services:
+  postgres:
+    restart: "no"
+    healthcheck:
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  redis:
+    restart: "no"
+    healthcheck:
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: "no"
+    ports:
+      - "8025:8025"
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    networks:
+      - finance-internal
+      - finance-proxy
+
+  backend:
+    restart: "no"
+    environment:
+      MAILER_BACKEND: smtp
+      UVICORN_WORKERS: 1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    healthcheck:
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  worker:
+    restart: "no"
+    healthcheck:
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  frontend:
+    restart: "no"
+    healthcheck:
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
