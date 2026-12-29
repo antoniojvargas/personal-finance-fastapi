@@ -18,6 +18,7 @@ import {
   type RealtimeMessage,
 } from '../../../hooks/useRealtime';
 import { cn } from '../../../lib/cn';
+import { invalidateForRealtimeEvent } from '../../../realtime/handlers';
 
 type Account = components['schemas']['AccountOut'];
 type AccountListResponse = components['schemas']['AccountListResponse'];
@@ -257,9 +258,7 @@ export default function ImportsPage() {
             : previous
       );
 
-      if (TERMINAL_STATUSES.has(payload.status)) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.imports.detail(activeJobId) });
-      }
+      invalidateForRealtimeEvent(queryClient, message);
     },
     [activeJobId, queryClient]
   );
