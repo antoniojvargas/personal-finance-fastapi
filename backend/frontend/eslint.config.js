@@ -74,6 +74,24 @@ export default defineConfig([
       'jsx-a11y/click-events-have-key-events': 'warn',
       'jsx-a11y/no-noninteractive-element-interactions': 'warn',
       'jsx-a11y/role-has-required-aria-props': 'warn',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "Property[key.name='queryKey'] > ArrayExpression",
+          message:
+            'Use queryKeys from src/api/keys.ts instead of an array literal in queryKey.',
+        },
+        {
+          selector: "Property[key.name='queryKey'] > ConditionalExpression > ArrayExpression",
+          message:
+            'Use queryKeys from src/api/keys.ts instead of an array literal in queryKey.',
+        },
+        {
+          selector: "Property[key.name='queryKey'] > LogicalExpression > ArrayExpression",
+          message:
+            'Use queryKeys from src/api/keys.ts instead of an array literal in queryKey.',
+        },
+      ],
     },
   },
   {

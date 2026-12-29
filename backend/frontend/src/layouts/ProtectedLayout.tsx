@@ -1,7 +1,7 @@
 import { Outlet, NavLink } from 'react-router';
 import { useState } from 'react';
-import { useMe } from '../hooks/useMe';
-import { useLogout } from '../hooks/useLogout';
+import { useMe } from '../features/auth/hooks/useMe';
+import { useLogout } from '../features/auth/hooks/useLogout';
 import { useLedgerRealtimeSync } from '../hooks/useLedgerRealtimeSync';
 
 /**

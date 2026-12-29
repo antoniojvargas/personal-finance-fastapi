@@ -3,9 +3,9 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryKeys } from '../api/keys';
-import type { components } from '../api/types';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
 import {
   Amount,
   Button,
@@ -15,8 +15,8 @@ import {
   Skeleton,
   Toast,
   type ToastVariant,
-} from '../components/ui';
-import { cn } from '../lib/cn';
+} from '../../../components/ui';
+import { cn } from '../../../lib/cn';
 
 type Account = components['schemas']['AccountOut'];
 type AccountCreate = components['schemas']['AccountCreate'];

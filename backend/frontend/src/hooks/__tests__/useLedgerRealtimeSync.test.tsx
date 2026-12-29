@@ -2,7 +2,7 @@ import { act, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, type InfiniteData } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { queryKeys, ROOT_KEY } from '../../api/keys';
+import { queryKeys } from '../../api/keys';
 import type { components } from '../../api/types';
 import { resetRealtimeManager, setRealtimeWebSocketFactory } from '../useRealtime';
 import { useLedgerRealtimeSync } from '../useLedgerRealtimeSync';
@@ -175,8 +175,8 @@ describe('useLedgerRealtimeSync', () => {
     const updatedDetail = testQueryClient.getQueryData<Transaction>(detailKey);
     expect(updatedDetail?.description).toBe('Café actualizado desde otra pestaña');
 
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, 'transactions'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, 'accounts'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.transactions.root() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.accounts.root() });
 
     // transaction.deleted removes item from cached infinite list immediately
     act(() => {
@@ -229,10 +229,10 @@ describe('useLedgerRealtimeSync', () => {
       });
     });
 
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, 'transactions'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, 'accounts'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, 'budgets'] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, 'reports'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.transactions.root() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.accounts.root() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.budgets.root() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.reports.root() });
   });
 
   it('invalidates all ledger queries upon WebSocket reconnect (and not on initial connect)', () => {
@@ -266,16 +266,16 @@ describe('useLedgerRealtimeSync', () => {
       MockSyncWebSocket.instances[1].open();
     });
 
-    for (const scope of [
-      'transactions',
-      'accounts',
-      'categories',
-      'transfers',
-      'budgets',
-      'reports',
-      'imports',
+    for (const expectedKey of [
+      queryKeys.transactions.root(),
+      queryKeys.accounts.root(),
+      queryKeys.categories.root(),
+      queryKeys.transfers.root(),
+      queryKeys.budgets.root(),
+      queryKeys.reports.root(),
+      queryKeys.imports.root(),
     ]) {
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [...ROOT_KEY, scope] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: expectedKey });
     }
   });
 });

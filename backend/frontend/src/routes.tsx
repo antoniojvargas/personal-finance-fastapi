@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import { createBrowserRouter, redirect } from 'react-router';
 import { isApiError } from './api/client';
 import { queryClient } from './api/queryClient';
-import { meQueryOptions } from './hooks/useMe';
+import { meQueryOptions } from './features/auth/hooks/useMe';
 
 /**
  * Root layout - provides providers and outlet for nested routes.
@@ -19,42 +19,44 @@ export const ProtectedLayout = lazy(() => import('./layouts/ProtectedLayout'));
 /**
  * Login page - public route for authentication.
  */
-export const LoginPage = lazy(() => import('./pages/LoginPage'));
+export const LoginPage = lazy(() => import('./features/auth/pages/LoginPage'));
 
 /**
  * Auth verify page - handles magic link verification.
  */
-export const AuthVerifyPage = lazy(() => import('./pages/AuthVerifyPage'));
+export const AuthVerifyPage = lazy(() => import('./features/auth/pages/AuthVerifyPage'));
 
 /**
  * Dashboard - home page after login.
  */
-export const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+export const DashboardPage = lazy(() => import('./features/dashboard/pages/DashboardPage'));
 
 /**
  * Transactions page - heavy page with tables, filters, pagination.
  */
-export const TransactionsPage = lazy(() => import('./pages/TransactionsPage'));
+export const TransactionsPage = lazy(
+  () => import('./features/transactions/pages/TransactionsPage')
+);
 
 /**
  * Accounts page - manage financial accounts.
  */
-export const AccountsPage = lazy(() => import('./pages/AccountsPage'));
+export const AccountsPage = lazy(() => import('./features/accounts/pages/AccountsPage'));
 
 /**
  * Budgets page - budget tracking and management.
  */
-export const BudgetsPage = lazy(() => import('./pages/BudgetsPage'));
+export const BudgetsPage = lazy(() => import('./features/budgets/pages/BudgetsPage'));
 
 /**
  * Imports page - CSV import functionality.
  */
-export const ImportsPage = lazy(() => import('./pages/ImportsPage'));
+export const ImportsPage = lazy(() => import('./features/imports/pages/ImportsPage'));
 
 /**
  * Reports page - financial reports and analytics.
  */
-export const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+export const ReportsPage = lazy(() => import('./features/reports/pages/ReportsPage'));
 
 /**
  * Protected route loader - redirects to /login on 401 (unauthenticated).

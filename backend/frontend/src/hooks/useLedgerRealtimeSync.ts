@@ -1,81 +1,19 @@
 import { useCallback } from 'react';
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
-import { queryKeys, ROOT_KEY } from '../api/keys';
+import { queryKeys } from '../api/keys';
 import type { components } from '../api/types';
 import {
-  useRealtime,
-  type RealtimeMessage,
-  type TransactionEventPayload,
-  type TransactionEventType,
-} from './useRealtime';
+  extractTransactionEvent,
+  invalidateForRealtimeEvent,
+  invalidateLedgerQueries,
+  type ParsedTransactionEvent,
+} from '../realtime/handlers';
+import { useRealtime, type RealtimeMessage, type TransactionEventPayload } from './useRealtime';
+
+export { extractTransactionEvent, invalidateLedgerQueries };
 
 type Transaction = components['schemas']['TransactionOut'];
 type TransactionListResponse = components['schemas']['TransactionListResponse'];
-
-const LEDGER_QUERY_SCOPES = [
-  'transactions',
-  'accounts',
-  'categories',
-  'transfers',
-  'budgets',
-  'reports',
-  'imports',
-] as const;
-
-const TRANSACTION_EVENT_TYPES = new Set<TransactionEventType>([
-  'transaction.created',
-  'transaction.updated',
-  'transaction.deleted',
-]);
-
-function isTransactionEventType(value: unknown): value is TransactionEventType {
-  return typeof value === 'string' && TRANSACTION_EVENT_TYPES.has(value as TransactionEventType);
-}
-
-interface ParsedTransactionEvent {
-  eventType: TransactionEventType;
-  payload: TransactionEventPayload;
-}
-
-/**
- * Extracts transaction.* events from either:
- * - Backend Redis-bridged format: { type: 'ledger_update', payload: { type: 'transaction.*', ... } }
- * - Direct format: { type: 'transaction.*', payload: { ... } }
- */
-export function extractTransactionEvent(message: RealtimeMessage): ParsedTransactionEvent | null {
-  if (
-    message.type === 'transaction.created' ||
-    message.type === 'transaction.updated' ||
-    message.type === 'transaction.deleted'
-  ) {
-    const payload = message.payload;
-    if (typeof payload.transaction_id === 'string') {
-      return { eventType: message.type, payload };
-    }
-    return null;
-  }
-
-  if (message.type === 'ledger_update') {
-    const payload = message.payload;
-    if (isTransactionEventType(payload.type) && typeof payload.transaction_id === 'string') {
-      return {
-        eventType: payload.type,
-        payload: payload as unknown as TransactionEventPayload,
-      };
-    }
-  }
-
-  return null;
-}
-
-/**
- * Invalidates all ledger-related queries in TanStack Query (used on WebSocket reconnect).
- */
-export function invalidateLedgerQueries(queryClient: QueryClient): void {
-  for (const scope of LEDGER_QUERY_SCOPES) {
-    void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, scope] });
-  }
-}
 
 function patchTransactionInInfinitePages(
   current: InfiniteData<TransactionListResponse> | undefined,
@@ -167,11 +105,7 @@ export function syncTransactionEventToCache(
     });
   }
 
-  // Invalidate transaction lists, account balances, budgets and reports so all tabs stay consistent
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'transactions'] });
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'accounts'] });
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'budgets'] });
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'reports'] });
+  invalidateForRealtimeEvent(queryClient, { type: eventType, payload });
 }
 
 export interface UseLedgerRealtimeSyncOptions {

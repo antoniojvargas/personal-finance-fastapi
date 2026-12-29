@@ -12,19 +12,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryKeys } from '../api/keys';
-import type { components } from '../api/types';
-import { EmptyState, Skeleton } from '../components/ui';
-import { useMediaQuery } from '../hooks/useMediaQuery';
-import { cn } from '../lib/cn';
-import { formatMoney } from '../lib/money';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
+import { EmptyState, Skeleton } from '../../../components/ui';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { cn } from '../../../lib/cn';
+import { formatMoney } from '../../../lib/money';
 import {
   transformCashflowByCurrency,
   transformSpendingByCurrency,
   type CurrencyCashflowGroup,
   type CurrencySpendingGroup,
-} from '../lib/report-transforms';
+} from '../../../lib/report-transforms';
 
 type SpendingReportResponse = components['schemas']['SpendingReportResponse'];
 type CashflowReportResponse = components['schemas']['CashflowReportResponse'];

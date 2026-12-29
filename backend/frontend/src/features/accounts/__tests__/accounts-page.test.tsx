@@ -3,10 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { server } from '../../api/__mocks__';
-import { queryClient } from '../../api/queryClient';
-import type { components } from '../../api/types';
-import AccountsPage from '../AccountsPage';
+import { server } from '../../../api/__mocks__';
+import { queryClient } from '../../../api/queryClient';
+import type { components } from '../../../api/types';
+import AccountsPage from '../pages/AccountsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

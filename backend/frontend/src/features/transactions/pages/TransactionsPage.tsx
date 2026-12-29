@@ -13,9 +13,9 @@ import {
 } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useSearchParams } from 'react-router';
-import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryKeys } from '../api/keys';
-import type { components } from '../api/types';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
 import {
   Amount,
   Button,
@@ -26,9 +26,9 @@ import {
   Skeleton,
   Toast,
   type ToastVariant,
-} from '../components/ui';
-import { useMediaQuery } from '../hooks/useMediaQuery';
-import { cn } from '../lib/cn';
+} from '../../../components/ui';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { cn } from '../../../lib/cn';
 
 type Transaction = components['schemas']['TransactionOut'];
 type TransactionCreate = components['schemas']['TransactionCreate'];

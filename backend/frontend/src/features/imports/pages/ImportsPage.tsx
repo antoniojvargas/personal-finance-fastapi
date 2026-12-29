@@ -8,16 +8,17 @@ import {
   useState,
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryKeys, ROOT_KEY } from '../api/keys';
-import type { components } from '../api/types';
-import { Button, EmptyState, Skeleton, Toast, type ToastVariant } from '../components/ui';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
+import { Button, EmptyState, Skeleton, Toast, type ToastVariant } from '../../../components/ui';
 import {
   useRealtime,
   type ImportProgressPayload,
   type RealtimeMessage,
-} from '../hooks/useRealtime';
-import { cn } from '../lib/cn';
+} from '../../../hooks/useRealtime';
+import { cn } from '../../../lib/cn';
+import { invalidateForRealtimeEvent } from '../../../realtime/handlers';
 
 type Account = components['schemas']['AccountOut'];
 type AccountListResponse = components['schemas']['AccountListResponse'];
@@ -257,9 +258,7 @@ export default function ImportsPage() {
             : previous
       );
 
-      if (TERMINAL_STATUSES.has(payload.status)) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.imports.detail(activeJobId) });
-      }
+      invalidateForRealtimeEvent(queryClient, message);
     },
     [activeJobId, queryClient]
   );
@@ -325,7 +324,7 @@ export default function ImportsPage() {
 
     completedJobsRef.current.add(activeJobId);
     void queryClient.invalidateQueries({ queryKey: queryKeys.imports.all() });
-    void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'transactions'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.root() });
     if (effectiveJobStatus === 'done') {
       void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all() });
     }

@@ -3,10 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { server } from '../../api/__mocks__';
-import { queryClient } from '../../api/queryClient';
-import LoginPage from '../LoginPage';
-import AuthVerifyPage from '../AuthVerifyPage';
+import { server } from '../../../api/__mocks__';
+import { queryClient } from '../../../api/queryClient';
+import LoginPage from '../pages/LoginPage';
+import AuthVerifyPage from '../pages/AuthVerifyPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

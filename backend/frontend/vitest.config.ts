@@ -14,6 +14,12 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
       exclude: ['node_modules/', 'dist/', '**/*.test.{ts,tsx}', '**/*.d.ts', 'src/main.tsx'],
+      thresholds: {
+        statements: 79,
+        branches: 70,
+        functions: 76,
+        lines: 80,
+      },
     },
   },
   resolve: {

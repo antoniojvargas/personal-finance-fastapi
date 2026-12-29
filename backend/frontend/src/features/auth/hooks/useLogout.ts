@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
-import { api } from '../api/client';
+import { api } from '../../../api/client';
 
 /**
  * Logs the user out and clears the whole TanStack Query cache so no

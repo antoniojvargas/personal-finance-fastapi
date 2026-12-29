@@ -5,8 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { invalidate, queryKeys, ROOT_KEY } from '../keys';
 import { createQueryClient } from '../queryClient';
-import { meQueryOptions, useMe } from '../../hooks/useMe';
-import { useLogout } from '../../hooks/useLogout';
+import { meQueryOptions, useMe } from '../../features/auth/hooks/useMe';
+import { useLogout } from '../../features/auth/hooks/useLogout';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
