@@ -28,6 +28,7 @@ from finance.core.errors import Forbidden, InternalError
 from finance.core.mail import InMemoryMailer
 from finance.core.sessions import SessionManager
 from finance.modules.auth.models import User
+from tests.fixtures.helpers import extract_magic_token_for_email as _extract_magic_token
 
 _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
@@ -131,15 +132,6 @@ def _snapshot_payload(status_code: int, body: Any) -> dict[str, Any]:
 
 def _unique_email(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}@example.com"
-
-
-def _extract_magic_token(mailer: InMemoryMailer, email: str) -> str:
-    emails = mailer.get_emails_for(email)
-    assert emails, f"Expected magic link email for {email}"
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email body: {content[:200]}"
-    return match.group(1)
 
 
 @pytest.fixture

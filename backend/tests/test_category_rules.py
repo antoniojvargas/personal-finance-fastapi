@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
-from finance.core.mail import InMemoryMailer, SentEmail
+from finance.core.mail import InMemoryMailer
 from finance.modules.categories.rule_engine import (
     MatchType,
     Rule,
@@ -13,6 +13,7 @@ from finance.modules.categories.rule_engine import (
     RuleValidationError,
     validate_rule,
 )
+from tests.fixtures.helpers import login_user as _login_user
 
 
 class TestRuleValidation:
@@ -804,22 +805,3 @@ class TestRulesApply:
         categorized = [t for t in txns if t.get("category_id") is not None]
         assert len(categorized) == 1
         assert categorized[0]["category_id"] == food_id  # Higher priority wins
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-    token = _extract_token(mailer.get_emails_for(email)[0])
-    resp = await client.post("/api/auth/verify", json={"token": token})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
-
-
-def _extract_token(sent_email: SentEmail) -> str:
-    import re
-
-    content = sent_email.text or sent_email.html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-    return match.group(1)

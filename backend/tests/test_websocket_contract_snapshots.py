@@ -42,6 +42,7 @@ from finance.modules.websocket.router import (
     close_all_connections,
     get_websocket_user,
 )
+from tests.fixtures.helpers import wait_for_subscription as _wait_for_subscription
 
 FRONTEND_ORIGIN = "http://localhost:5173"
 
@@ -93,21 +94,6 @@ async def ws_url(test_app: FastAPI, ws_port: int) -> AsyncGenerator[str, None]:
     finally:
         server.should_exit = True
         await task
-
-
-async def _wait_for_subscription(redis_url: str, user_id: str) -> None:
-    import redis.asyncio as redis
-
-    client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
-    try:
-        async with asyncio.timeout(2.0):
-            while True:
-                result = await client.pubsub_numsub(f"import:{user_id}")
-                if result and result[0][1] > 0:
-                    return
-                await asyncio.sleep(0.02)
-    finally:
-        await client.aclose()
 
 
 async def _create_user_and_session(

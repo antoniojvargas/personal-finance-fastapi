@@ -11,48 +11,23 @@ These tests are written first (TDD red phase) to reproduce:
 
 from __future__ import annotations
 
-import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import update
 
-from finance.core.mail import InMemoryMailer, SentEmail
+from finance.core.mail import InMemoryMailer
 from finance.modules.auth.models import User
 from finance.modules.transactions.models import Transaction
+from tests.fixtures.helpers import FakeClock
+from tests.fixtures.helpers import extract_magic_token as _extract_token
 
 MEXICO_CITY = "America/Mexico_City"
 # 2025-01-31 23:30:00 in America/Mexico_City (UTC-6) == 2025-02-01 05:30:00 UTC.
 JAN_31_2330_MEXICO_IN_UTC = datetime(2025, 2, 1, 5, 30, 0, tzinfo=UTC)
-
-
-class FakeClock:
-    """Controllable clock implementing the expected Clock contract."""
-
-    def __init__(self, current: datetime) -> None:
-        if current.tzinfo is None:
-            raise ValueError("FakeClock requires a timezone-aware datetime")
-        self._current = current.astimezone(UTC)
-
-    def now(self) -> datetime:
-        return self._current
-
-    def today(self, tz: str = "UTC") -> date:
-        return self._current.astimezone(ZoneInfo(tz)).date()
-
-    def advance(self, delta: timedelta) -> None:
-        self._current += delta
-
-
-def _extract_token(sent_email: SentEmail) -> str:
-    content = sent_email.text or sent_email.html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-    return match.group(1)
 
 
 async def _login_user_with_timezone(

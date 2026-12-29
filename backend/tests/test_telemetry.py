@@ -16,7 +16,7 @@ from opentelemetry.sdk.trace.export import ConsoleSpanExporter
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
 
-from finance.core.config import Settings, clear_settings_cache, get_settings
+from finance.core.config import clear_settings_cache, get_settings
 from finance.core.logging import configure_logging, get_logger
 from finance.core.telemetry import (
     build_span_exporter,
@@ -26,24 +26,11 @@ from finance.core.telemetry import (
     shutdown_telemetry,
     traced_arq_job,
 )
+from tests.fixtures.helpers import make_settings
 
 
-def _make_settings(**overrides: Any) -> Settings:
-    data: dict[str, Any] = {
-        "app_env": "production",
-        "log_level": "INFO",
-        "database_url": "postgresql+asyncpg://user:pass@localhost:5432/test",
-        "redis_url": "redis://localhost:6379/0",
-        "secret_key": "a" * 32,
-        "smtp_host": "localhost",
-        "smtp_port": 1025,
-        "smtp_user": "user",
-        "smtp_password": "password",
-        "mail_from": "noreply@example.com",
-        "frontend_url": "https://app.example.com",
-    }
-    data.update(overrides)
-    return Settings(**data)
+def _make_settings(**overrides: Any) -> Any:
+    return make_settings(app_env="production", **overrides)
 
 
 def test_build_span_exporter_defaults_to_console() -> None:

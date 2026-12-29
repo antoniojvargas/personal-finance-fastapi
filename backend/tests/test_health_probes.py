@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -17,17 +17,7 @@ from finance.core.health import (
 )
 from finance.core.sessions import SessionManager
 from finance.worker import jobs as worker_jobs
-
-
-class _FixedClock:
-    def __init__(self, instant: datetime) -> None:
-        self._instant = instant
-
-    def now(self) -> datetime:
-        return self._instant
-
-    def today(self, tz: str = "UTC") -> date:
-        return self._instant.date()
+from tests.fixtures.helpers import FakeClock as _FixedClock
 
 
 async def test_health_live_returns_200_without_external_checks(

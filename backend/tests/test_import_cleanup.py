@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -18,49 +17,14 @@ from finance.core.config import get_settings
 from finance.core.mail import InMemoryMailer
 from finance.modules.imports.models import ImportJob, ImportStatus
 from finance.worker import jobs as worker_jobs
-
-
-class FakeClock:
-    """Controllable UTC clock for testing orphan cleanup thresholds."""
-
-    def __init__(self, current: datetime) -> None:
-        self._current = current.astimezone(UTC)
-
-    def now(self) -> datetime:
-        return self._current
-
-    def today(self, tz: str = "UTC") -> date:
-        from zoneinfo import ZoneInfo
-
-        return self._current.astimezone(ZoneInfo(tz)).date()
-
-    def advance(self, delta: timedelta) -> None:
-        self._current += delta
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    emails = mailer.get_emails_for(email)
-    assert emails
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match
-    resp = await client.post("/api/auth/verify", json={"token": match.group(1)})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
+from tests.fixtures.helpers import FakeClock
+from tests.fixtures.helpers import login_user as _login_user
 
 
 async def _create_account(client: AsyncClient, cookie: str) -> UUID:
-    resp = await client.post(
-        "/api/accounts",
-        json={"name": "Cleanup Checking", "type": "checking", "currency": "EUR"},
-        cookies={"session": cookie},
-    )
-    assert resp.status_code == 201
-    return UUID(resp.json()["id"])
+    from tests.fixtures.helpers import create_account
+
+    return await create_account(client, cookie, name="Cleanup Checking")
 
 
 async def _get_job_file_path(session_factory: Any, job_id: UUID) -> Path:

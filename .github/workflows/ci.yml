@@ -136,7 +136,7 @@ jobs:
 
       - name: Run pytest with coverage
         working-directory: backend
-        run: uv run --no-sync pytest --cov=finance --cov-report=term-missing --cov-branch
+        run: uv run --no-sync pytest -n auto --cov=finance --cov-report=term-missing --cov-branch
 
   frontend-test:
     name: Frontend tests & build

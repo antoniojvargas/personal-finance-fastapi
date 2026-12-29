@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -12,6 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from finance.core.mail import InMemoryMailer
+from tests.fixtures.helpers import login_user as _login_user
 
 
 @contextmanager
@@ -29,21 +29,6 @@ def count_session_commits(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[int]
         yield counter
     finally:
         monkeypatch.setattr(AsyncSession, "commit", original_commit)
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    emails = mailer.get_emails_for(email)
-    assert emails
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match
-    resp = await client.post("/api/auth/verify", json={"token": match.group(1)})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
 
 
 @pytest.mark.asyncio

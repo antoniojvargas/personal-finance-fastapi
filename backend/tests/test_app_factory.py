@@ -1,7 +1,6 @@
 """Tests for core.app_factory middleware ordering, settings injection, and lifespan."""
 
 from collections.abc import Generator
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -9,13 +8,14 @@ from fastapi import status
 from fastapi.middleware.cors import CORSMiddleware
 from httpx import ASGITransport, AsyncClient
 
-from finance.core.config import Settings, clear_settings_cache
+from finance.core.config import clear_settings_cache
 from finance.core.errors import NotFound
 from finance.core.middleware import (
     add_access_log_middleware,
     add_request_id_middleware,
     add_security_headers_middleware,
 )
+from tests.fixtures.helpers import make_settings as _make_settings
 
 
 @pytest.fixture(autouse=True)
@@ -33,24 +33,6 @@ def _base_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
         yield
     finally:
         clear_settings_cache()
-
-
-def _make_settings(**overrides: Any) -> Settings:
-    data: dict[str, Any] = {
-        "app_env": "test",
-        "log_level": "INFO",
-        "database_url": "postgresql+asyncpg://user:pass@localhost:5432/test",
-        "redis_url": "redis://localhost:6379/0",
-        "secret_key": "a" * 32,
-        "smtp_host": "localhost",
-        "smtp_port": 1025,
-        "smtp_user": "user",
-        "smtp_password": "password",
-        "mail_from": "noreply@example.com",
-        "frontend_url": "https://app.example.com",
-    }
-    data.update(overrides)
-    return Settings(**data)
 
 
 def test_middleware_registered_in_expected_execution_order() -> None:
