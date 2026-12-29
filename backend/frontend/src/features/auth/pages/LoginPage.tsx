@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { api, getErrorMessage, isApiError } from '../api/client';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 

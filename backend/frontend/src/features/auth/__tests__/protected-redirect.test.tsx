@@ -4,8 +4,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router';
 import { http, HttpResponse } from 'msw';
 import { afterEach, expect, it } from 'vitest';
-import { server } from '../../api/__mocks__';
-import { queryClient } from '../../api/queryClient';
+import { server } from '../../../api/__mocks__';
+import { queryClient } from '../../../api/queryClient';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -45,7 +45,7 @@ it('redirects to /login when the protected loader gets a 401', async () => {
     })
   );
 
-  const { router } = await import('../../routes');
+  const { router } = await import('../../../routes');
 
   const container = document.createElement('div');
   document.body.appendChild(container);

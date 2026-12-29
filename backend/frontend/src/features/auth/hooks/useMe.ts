@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from '@tanstack/react-query';
-import { api } from '../api/client';
-import { queryKeys } from '../api/keys';
-import type { components } from '../api/types';
+import { api } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
 
 export type MeResponse = components['schemas']['MeResponse'];
 

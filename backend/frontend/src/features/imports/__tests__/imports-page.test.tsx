@@ -3,12 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { server } from '../../api/__mocks__';
-import { ROOT_KEY } from '../../api/keys';
-import { queryClient } from '../../api/queryClient';
-import type { components } from '../../api/types';
-import { resetRealtimeManager, setRealtimeWebSocketFactory } from '../../hooks/useRealtime';
-import ImportsPage from '../ImportsPage';
+import { server } from '../../../api/__mocks__';
+import { queryKeys } from '../../../api/keys';
+import { queryClient } from '../../../api/queryClient';
+import type { components } from '../../../api/types';
+import { resetRealtimeManager, setRealtimeWebSocketFactory } from '../../../hooks/useRealtime';
+import ImportsPage from '../pages/ImportsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -634,7 +634,7 @@ describe('ImportsPage', () => {
     });
 
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: [...ROOT_KEY, 'transactions'],
+      queryKey: queryKeys.transactions.root(),
     });
   });
 });

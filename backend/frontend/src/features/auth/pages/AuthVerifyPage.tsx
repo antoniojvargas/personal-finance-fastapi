@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryClient } from '../api/queryClient';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import { queryClient } from '../../../api/queryClient';
 
 /**
  * Module-level cache of verification requests keyed by token.
@@ -60,7 +61,7 @@ export default function AuthVerifyPage() {
     verifyMagicLinkOnce(token)
       .then(() => {
         if (!active) return;
-        queryClient.invalidateQueries({ queryKey: ['finance', 'auth'] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.auth.root() });
         navigate('/', { replace: true });
       })
       .catch((error: unknown) => {

@@ -1,8 +1,8 @@
 import { type FormEvent, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, getErrorMessage, isApiError } from '../api/client';
-import { queryKeys } from '../api/keys';
-import type { components } from '../api/types';
+import { api, getErrorMessage, isApiError } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
 import {
   Button,
   CategorySelect,
@@ -13,10 +13,10 @@ import {
   Toast,
   type CategorySelectNode,
   type ToastVariant,
-} from '../components/ui';
-import { useMe } from '../hooks/useMe';
-import { cn } from '../lib/cn';
-import { formatMoney } from '../lib/money';
+} from '../../../components/ui';
+import { useMe } from '../../auth/hooks/useMe';
+import { cn } from '../../../lib/cn';
+import { formatMoney } from '../../../lib/money';
 
 type Budget = components['schemas']['BudgetOut'];
 type BudgetCreate = components['schemas']['BudgetCreate'];

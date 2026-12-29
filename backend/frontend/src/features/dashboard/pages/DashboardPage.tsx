@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { api } from '../api/client';
-import { queryKeys } from '../api/keys';
-import type { components } from '../api/types';
-import { formatMoney } from '../lib/money';
+import { api } from '../../../api/client';
+import { queryKeys } from '../../../api/keys';
+import type { components } from '../../../api/types';
+import { formatMoney } from '../../../lib/money';
 
 type AccountListResponse = components['schemas']['AccountListResponse'];
 type TransactionListResponse = components['schemas']['TransactionListResponse'];

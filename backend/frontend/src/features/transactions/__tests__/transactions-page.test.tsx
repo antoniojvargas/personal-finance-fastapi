@@ -4,10 +4,10 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { server } from '../../api/__mocks__';
-import { queryClient } from '../../api/queryClient';
-import type { components } from '../../api/types';
-import TransactionsPage from '../TransactionsPage';
+import { server } from '../../../api/__mocks__';
+import { queryClient } from '../../../api/queryClient';
+import type { components } from '../../../api/types';
+import TransactionsPage from '../pages/TransactionsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

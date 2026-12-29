@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
-import { queryKeys, ROOT_KEY } from '../api/keys';
+import { queryKeys } from '../api/keys';
 import type { components } from '../api/types';
 import {
   useRealtime,
@@ -12,14 +12,14 @@ import {
 type Transaction = components['schemas']['TransactionOut'];
 type TransactionListResponse = components['schemas']['TransactionListResponse'];
 
-const LEDGER_QUERY_SCOPES = [
-  'transactions',
-  'accounts',
-  'categories',
-  'transfers',
-  'budgets',
-  'reports',
-  'imports',
+const LEDGER_QUERY_KEYS = [
+  queryKeys.transactions.root,
+  queryKeys.accounts.root,
+  queryKeys.categories.root,
+  queryKeys.transfers.root,
+  queryKeys.budgets.root,
+  queryKeys.reports.root,
+  queryKeys.imports.root,
 ] as const;
 
 const TRANSACTION_EVENT_TYPES = new Set<TransactionEventType>([
@@ -72,8 +72,8 @@ export function extractTransactionEvent(message: RealtimeMessage): ParsedTransac
  * Invalidates all ledger-related queries in TanStack Query (used on WebSocket reconnect).
  */
 export function invalidateLedgerQueries(queryClient: QueryClient): void {
-  for (const scope of LEDGER_QUERY_SCOPES) {
-    void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, scope] });
+  for (const getQueryKey of LEDGER_QUERY_KEYS) {
+    void queryClient.invalidateQueries({ queryKey: getQueryKey() });
   }
 }
 
@@ -168,10 +168,10 @@ export function syncTransactionEventToCache(
   }
 
   // Invalidate transaction lists, account balances, budgets and reports so all tabs stay consistent
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'transactions'] });
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'accounts'] });
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'budgets'] });
-  void queryClient.invalidateQueries({ queryKey: [...ROOT_KEY, 'reports'] });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.root() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.root() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.budgets.root() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.reports.root() });
 }
 
 export interface UseLedgerRealtimeSyncOptions {

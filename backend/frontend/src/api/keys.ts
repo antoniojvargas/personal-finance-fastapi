@@ -20,6 +20,8 @@ function key(...parts: readonly unknown[]): QueryKey {
 export const queryKeys = {
   /** Auth-related queries */
   auth: {
+    /** Prefix key for all auth queries */
+    root: () => key('auth'),
     /** Current user profile */
     me: () => key('auth', 'me'),
     /** User session status */
@@ -28,6 +30,8 @@ export const queryKeys = {
 
   /** Accounts queries */
   accounts: {
+    /** Prefix key for all account queries */
+    root: () => key('accounts'),
     /** Accounts list, optionally filtered by archive status */
     all: (filters?: { include_archived?: boolean }) =>
       filters ? key('accounts', 'list', filters) : key('accounts', 'list'),
@@ -39,6 +43,8 @@ export const queryKeys = {
 
   /** Categories queries */
   categories: {
+    /** Prefix key for all category queries */
+    root: () => key('categories'),
     /** All categories list (with optional filters) */
     all: (filters?: { type?: string; parent_id?: string }) =>
       key('categories', 'list', filters ?? {}),
@@ -50,6 +56,8 @@ export const queryKeys = {
 
   /** Transactions queries */
   transactions: {
+    /** Prefix key for all transaction queries */
+    root: () => key('transactions'),
     /** All transactions list (with filters: account, category, date range, etc.) */
     all: (filters?: {
       account_id?: string;
@@ -80,6 +88,8 @@ export const queryKeys = {
 
   /** Budgets queries */
   budgets: {
+    /** Prefix key for all budget queries */
+    root: () => key('budgets'),
     /** All budgets list */
     all: (filters?: { period?: string; category_id?: string }) =>
       key('budgets', 'list', filters ?? {}),
@@ -91,6 +101,8 @@ export const queryKeys = {
 
   /** Transfers queries */
   transfers: {
+    /** Prefix key for all transfer queries */
+    root: () => key('transfers'),
     /** All transfers list */
     all: (filters?: {
       account_from?: string;
@@ -104,6 +116,8 @@ export const queryKeys = {
 
   /** Reports queries */
   reports: {
+    /** Prefix key for all report queries */
+    root: () => key('reports'),
     /** Spending report by category or month */
     spending: (filters: {
       from: string;
@@ -130,6 +144,8 @@ export const queryKeys = {
 
   /** CSV Imports queries */
   imports: {
+    /** Prefix key for all import queries */
+    root: () => key('imports'),
     /** All imports list */
     all: () => key('imports', 'list'),
     /** Single import by ID */
@@ -140,6 +156,8 @@ export const queryKeys = {
 
   /** WebSocket / real-time queries */
   realtime: {
+    /** Prefix key for all realtime queries */
+    root: () => key('realtime'),
     /** Connection status */
     status: () => key('realtime', 'status'),
     /** Pending notifications count */
