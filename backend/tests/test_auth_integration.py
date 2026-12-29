@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finance.core.mail import InMemoryMailer, SentEmail
 from finance.core.security import hash_token
 from finance.modules.auth.models import LoginToken, User
+from tests.fixtures.helpers import extract_magic_token
 
 
 class TestMagicLinkFlow:
@@ -342,12 +343,7 @@ class TestMagicLinkFlow:
 
     def _extract_token(self, sent_email: SentEmail) -> str:
         """Extract token from sent email."""
-        import re
-
-        content = sent_email.text or sent_email.html or ""
-        match = re.search(r"token=([^&\s]+)", content)
-        assert match, f"Token not found in email: {content[:200]}"
-        return match.group(1)
+        return extract_magic_token(sent_email)
 
 
 class TestRateLimiting:

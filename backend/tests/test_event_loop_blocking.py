@@ -26,6 +26,8 @@ from finance.modules.categories.models import Category, CategoryKind, CategoryRu
 from finance.modules.imports.models import ImportJob, ImportStatus
 from finance.modules.transactions.models import Transaction
 from finance.worker.jobs import process_csv_import
+from tests.fixtures.helpers import create_account
+from tests.fixtures.helpers import login_user_with_id as _login_user
 
 _SLOW_CALLBACK_RE = re.compile(r"Executing .+ took \d+\.\d+ seconds")
 
@@ -92,38 +94,8 @@ def _assert_no_slow_callbacks(label: str, messages: list[str]) -> None:
     assert not messages, f"Slow callbacks during {label}:\n" + "\n".join(messages)
 
 
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> tuple[str, UUID]:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    emails = mailer.get_emails_for(email)
-    assert emails
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match
-    resp = await client.post("/api/auth/verify", json={"token": match.group(1)})
-    assert resp.status_code == 200
-    cookie = resp.cookies["session"]
-
-    me_resp = await client.get("/api/auth/me", cookies={"session": cookie})
-    assert me_resp.status_code == 200
-    return cookie, UUID(me_resp.json()["id"])
-
-
 async def _create_account(client: AsyncClient, cookie: str) -> UUID:
-    resp = await client.post(
-        "/api/accounts",
-        json={
-            "name": "Event Loop Test",
-            "type": "checking",
-            "currency": "EUR",
-            "opening_balance_minor": 0,
-        },
-        cookies={"session": cookie},
-    )
-    assert resp.status_code == 201
-    return UUID(resp.json()["id"])
+    return await create_account(client, cookie, name="Event Loop Test")
 
 
 def _build_large_csv(row_count: int) -> bytes:

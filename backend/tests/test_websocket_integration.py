@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import socket
 from collections.abc import AsyncGenerator
 from datetime import date
@@ -22,47 +21,17 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from finance.core.event_publisher import get_event_publisher
 from finance.core.mail import InMemoryMailer
+from tests.fixtures.helpers import create_account as _create_account
+from tests.fixtures.helpers import login_user as _login_user
+from tests.fixtures.helpers import wait_for_subscription
 
 FRONTEND_ORIGIN = "http://localhost:5173"
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    """Login a user and return the session cookie."""
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    sent = mailer.get_emails_for(email)
-    assert sent, f"No emails sent to {email}"
-    content = sent[0].text or sent[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-    token = match.group(1)
-
-    resp = await client.post("/api/auth/verify", json={"token": token})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
 
 
 async def _get_user_id(client: AsyncClient, cookie: str) -> str:
     resp = await client.get("/api/auth/me", cookies={"session": cookie})
     assert resp.status_code == 200
     return str(resp.json()["id"])
-
-
-async def _create_account(client: AsyncClient, cookie: str) -> UUID:
-    resp = await client.post(
-        "/api/accounts",
-        json={
-            "name": "Checking",
-            "type": "checking",
-            "currency": "EUR",
-            "opening_balance_minor": 0,
-        },
-        cookies={"session": cookie},
-    )
-    assert resp.status_code == 201
-    return UUID(resp.json()["id"])
 
 
 async def _create_import_job(
@@ -121,20 +90,7 @@ async def websocket_url(test_app: FastAPI, websocket_port: int) -> AsyncGenerato
 
 async def _wait_for_subscription(redis_url: str, user_id: str) -> None:
     """Wait until the WebSocket handler subscribed to the user's Redis channels."""
-    import redis.asyncio as redis
-
-    client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
-    try:
-        async with asyncio.timeout(2.0):
-            while True:
-                result = await client.pubsub_numsub(f"import:{user_id}")
-                if result and result[0][1] > 0:
-                    return
-                await asyncio.sleep(0.02)
-    except TimeoutError:
-        pytest.fail("WebSocket did not subscribe to Redis channel in time")
-    finally:
-        await client.aclose()
+    await wait_for_subscription(redis_url, user_id, fail_on_timeout=True)
 
 
 class TestWebSocketAuth:

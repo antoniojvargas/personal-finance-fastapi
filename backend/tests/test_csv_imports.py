@@ -11,43 +11,14 @@ from arq import create_pool
 from httpx import AsyncClient
 
 from finance.core.mail import InMemoryMailer
+from tests.fixtures.helpers import create_account as _create_account
+from tests.fixtures.helpers import login_user as _login_user
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "csv"
 
 
 def _read_fixture(name: str) -> bytes:
     return (FIXTURES_DIR / name).read_bytes()
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    emails = mailer.get_emails_for(email)
-    assert emails, f"No emails sent to {email}"
-    import re
-
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-    token = match.group(1)
-
-    resp = await client.post("/api/auth/verify", json={"token": token})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
-
-
-async def _create_account(
-    client: AsyncClient, cookie: str, name: str = "Checking", currency: str = "EUR"
-) -> UUID:
-    resp = await client.post(
-        "/api/accounts",
-        json={"name": name, "type": "checking", "currency": currency, "opening_balance_minor": 0},
-        cookies={"session": cookie},
-    )
-    assert resp.status_code == 201
-    return UUID(resp.json()["id"])
 
 
 async def _create_categories(client: AsyncClient, cookie: str) -> dict[str, UUID]:

@@ -26,6 +26,7 @@ from finance.core.config import clear_settings_cache
 from finance.core.cookies import clear_session_cookie, set_session_cookie
 from finance.core.mail import InMemoryMailer
 from finance.modules.auth.models import User
+from tests.fixtures.helpers import extract_magic_token_for_email as _extract_magic_token
 
 _VALID_ENVS = ("development", "test", "staging", "production")
 _HTTP_DATE_RE = re.compile(r"^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$")
@@ -48,15 +49,6 @@ def _parse_set_cookie(header: str, *, redact_value: bool = True) -> dict[str, An
         "value": "<SESSION_ID>" if (redact_value and value) else value,
         "attributes": attrs,
     }
-
-
-def _extract_magic_token(mailer: InMemoryMailer, email: str) -> str:
-    emails = mailer.get_emails_for(email)
-    assert emails, f"Expected magic link email for {email}"
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-    return match.group(1)
 
 
 @pytest.fixture

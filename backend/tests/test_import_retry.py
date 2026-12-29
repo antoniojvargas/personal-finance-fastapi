@@ -8,7 +8,6 @@ duplicates), and leave zero duplicate transaction rows in PostgreSQL.
 from __future__ import annotations
 
 import json
-import re
 from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
@@ -21,32 +20,12 @@ from finance.core.domain_rules import normalize_description
 from finance.core.mail import InMemoryMailer
 from finance.modules.transactions.models import Transaction
 from finance.worker import jobs as worker_jobs
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    emails = mailer.get_emails_for(email)
-    assert emails, f"No emails sent to {email}"
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-
-    resp = await client.post("/api/auth/verify", json={"token": match.group(1)})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
+from tests.fixtures.helpers import create_account
+from tests.fixtures.helpers import login_user as _login_user
 
 
 async def _create_account(client: AsyncClient, cookie: str) -> UUID:
-    resp = await client.post(
-        "/api/accounts",
-        json={"name": "Retry Checking", "type": "checking", "currency": "EUR"},
-        cookies={"session": cookie},
-    )
-    assert resp.status_code == 201
-    return UUID(resp.json()["id"])
+    return await create_account(client, cookie, name="Retry Checking")
 
 
 def _build_csv_rows(total_rows: int) -> list[tuple[date, int, str]]:

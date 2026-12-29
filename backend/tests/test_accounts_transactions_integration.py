@@ -2,30 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 
-from finance.core.mail import InMemoryMailer, SentEmail
-
-
-def _extract_token(sent_email: SentEmail) -> str:
-    content = sent_email.text or sent_email.html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match, f"Token not found in email: {content[:200]}"
-    return match.group(1)
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> str:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-    token = _extract_token(mailer.get_emails_for(email)[0])
-    resp = await client.post("/api/auth/verify", json={"token": token})
-    assert resp.status_code == 200
-    return resp.cookies["session"]
+from finance.core.mail import InMemoryMailer
+from tests.fixtures.helpers import login_user as _login_user
 
 
 class TestAccountsCRUD:

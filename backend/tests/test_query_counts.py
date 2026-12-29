@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import date, timedelta
 from typing import Any
-from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
@@ -16,37 +14,8 @@ from finance.modules.accounts.models import Account
 from finance.modules.budgets.models import Budget
 from finance.modules.categories.models import Category
 from finance.modules.transactions.models import Transaction
-
-
-async def _login_user(client: AsyncClient, mailer: InMemoryMailer, email: str) -> tuple[str, UUID]:
-    mailer.clear()
-    resp = await client.post("/api/auth/magic-link", json={"email": email})
-    assert resp.status_code == 202
-
-    emails = mailer.get_emails_for(email)
-    assert emails
-    content = emails[0].text or emails[0].html or ""
-    match = re.search(r"token=([^&\s]+)", content)
-    assert match
-    verify_resp = await client.post("/api/auth/verify", json={"token": match.group(1)})
-    assert verify_resp.status_code == 200
-    cookie = verify_resp.cookies["session"]
-
-    me_resp = await client.get("/api/auth/me", cookies={"session": cookie})
-    assert me_resp.status_code == 200
-    return cookie, UUID(me_resp.json()["id"])
-
-
-async def _create_account(
-    client: AsyncClient, cookie: str, name: str = "Checking", currency: str = "EUR"
-) -> UUID:
-    resp = await client.post(
-        "/api/accounts",
-        json={"name": name, "type": "checking", "currency": currency},
-        cookies={"session": cookie},
-    )
-    assert resp.status_code == 201
-    return UUID(resp.json()["id"])
+from tests.fixtures.helpers import create_account as _create_account
+from tests.fixtures.helpers import login_user_with_id as _login_user
 
 
 class TestSQLQueryBudgets:

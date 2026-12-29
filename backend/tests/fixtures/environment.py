@@ -1,0 +1,167 @@
+"""Environment, event loop, Redis container, and global cleanup fixtures."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import tempfile
+from collections.abc import AsyncGenerator, Generator
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from testcontainers.redis import RedisContainer
+
+from finance.core.config import clear_settings_cache
+
+SLOW_CALLBACK_DURATION_SECONDS = 0.05
+
+
+def get_docker_compose_urls() -> tuple[str | None, str | None]:
+    """Get database/Redis URLs from env vars or docker-compose.test.yml if available.
+
+    Returns (database_url, redis_url) or (None, None) if not using docker-compose.
+    """
+    test_db_url = os.environ.get("TEST_DATABASE_URL")
+    test_redis_url = os.environ.get("TEST_REDIS_URL")
+    if test_db_url and test_redis_url:
+        return test_db_url, test_redis_url
+
+    compose_file = Path(__file__).parent.parent.parent / "docker-compose.test.yml"
+    if not compose_file.exists():
+        return None, None
+
+    try:
+        result = subprocess.run(  # noqa: S603 -- static docker compose command in test harness
+            ["docker", "compose", "-f", str(compose_file), "ps", "--format", "json"],  # noqa: S607 -- docker binary resolved from PATH
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None, None
+
+        services = [json.loads(line) for line in result.stdout.strip().split("\n") if line]
+        postgres_running = any(
+            s.get("Service") == "postgres-test" and s.get("State") == "running" for s in services
+        )
+        redis_running = any(
+            s.get("Service") == "redis-test" and s.get("State") == "running" for s in services
+        )
+
+        if postgres_running and redis_running:
+            return (
+                "postgresql+asyncpg://finance_test:test_password@localhost:5433/finance_test",
+                "redis://localhost:6380/0",
+            )
+    except Exception:  # noqa: S110 -- fallback to testcontainers when compose is unavailable
+        pass
+
+    return None, None
+
+
+@pytest.fixture(scope="session")
+def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
+    """Create event loop for session."""
+    loop = asyncio.new_event_loop()
+    loop.set_debug(True)
+    loop.slow_callback_duration = SLOW_CALLBACK_DURATION_SECONDS
+    yield loop
+    loop.close()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def asyncio_debug_mode() -> AsyncGenerator[None, None]:
+    """Enable asyncio debug mode and slow-callback threshold for every async test."""
+    loop = asyncio.get_running_loop()
+    previous_debug = loop.get_debug()
+    previous_duration = loop.slow_callback_duration
+    loop.set_debug(True)
+    loop.slow_callback_duration = SLOW_CALLBACK_DURATION_SECONDS
+    try:
+        yield
+    finally:
+        loop.set_debug(previous_debug)
+        loop.slow_callback_duration = previous_duration
+
+
+@pytest.fixture(scope="session")
+def redis_container() -> Generator[RedisContainer | None, None, None]:
+    """Redis container for tests (only if not using docker-compose)."""
+    _compose_db_url, _compose_redis_url = get_docker_compose_urls()
+    if _compose_redis_url:
+        yield None
+        return
+
+    with RedisContainer("redis:7") as container:
+        yield container
+
+
+@pytest.fixture(scope="session")
+def redis_url(redis_container: RedisContainer | None) -> str:
+    """Get Redis URL from container or docker-compose."""
+    _, compose_redis_url = get_docker_compose_urls()
+    if compose_redis_url:
+        return compose_redis_url
+
+    if redis_container is None:
+        pytest.skip("No Redis available for tests")
+    return f"redis://{redis_container.get_container_host_ip()}:{redis_container.get_exposed_port(6379)}/0"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_settings(database_url: str, redis_url: str) -> Generator[None, None, None]:
+    """Configure settings for tests."""
+    os.environ["DATABASE_URL"] = database_url
+    os.environ["REDIS_URL"] = redis_url
+    os.environ["IMPORT_UPLOAD_DIR"] = str(Path(tempfile.gettempdir()) / "finance-test-uploads")
+    clear_settings_cache()
+    yield
+    clear_settings_cache()
+
+
+@pytest.fixture(autouse=True)
+def restore_environment() -> Generator[None, None, None]:
+    """Restore environment variables and clear cached settings after each test."""
+    snapshot = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(snapshot)
+    clear_settings_cache()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def reset_global_clients() -> AsyncGenerator[None, None]:
+    """Close global Redis/DB clients created per event loop in worker/modules."""
+    yield
+    from finance.core.event_publisher import close_event_publisher
+    from finance.db.engine import close_db
+    from finance.modules.websocket.router import close_redis_client as close_ws_redis
+    from finance.worker.jobs import close_redis_client, close_worker_engine
+
+    await close_redis_client()
+    await close_worker_engine()
+    await close_ws_redis()
+    await close_event_publisher()
+    await close_db()
+
+
+@pytest.fixture(autouse=True)
+async def clear_rate_limits(redis_url: str) -> AsyncGenerator[None, None]:
+    """Clear rate limit keys before and after each test."""
+    import redis.asyncio as redis
+
+    client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
+    keys = await client.keys("ratelimit:magic_link:*")
+    if keys:
+        await client.delete(*keys)
+    await client.aclose()
+    yield
+    client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)  # type: ignore[no-untyped-call]
+    keys = await client.keys("ratelimit:magic_link:*")
+    if keys:
+        await client.delete(*keys)
+    await client.aclose()
