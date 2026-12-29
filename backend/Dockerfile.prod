@@ -1,11 +1,14 @@
 # Multi-stage production Dockerfile for backend
-FROM python:3.12-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.11.16@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d AS uv
 
-# Install uv from astral-sh
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
+
+# Install uv from pinned astral-sh image (build stage only; not copied to runtime)
+COPY --from=uv /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
     UV_PROJECT_ENVIRONMENT=/app/.venv
 
 WORKDIR /app
@@ -21,7 +24,7 @@ COPY src/ ./src/
 RUN uv sync --frozen --no-dev --no-editable
 
 
-FROM python:3.12-slim AS runtime
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -30,20 +33,29 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     # Restrict proxy header trust to Docker bridge/proxy network CIDR (override in compose)
     FORWARDED_ALLOW_IPS="172.16.0.0/12"
 
-# Create dedicated non-root system user
-RUN groupadd --system --gid 10001 appgroup \
-    && useradd --system --uid 10001 --gid appgroup --no-create-home --shell /usr/sbin/nologin appuser
+# Strip unused package-management tooling (pip/ensurepip/wheel), create non-root
+# system user, and prepare the writable upload directory in a single layer.
+# No apt packages, compilers, or uv are installed in the runtime image.
+RUN rm -rf \
+        /usr/local/lib/python3.12/ensurepip \
+        /usr/local/lib/python3.12/site-packages/pip* \
+        /usr/local/lib/python3.12/site-packages/wheel* \
+        /usr/local/bin/pip* \
+        /var/lib/apt/lists/* \
+        /var/cache/apt/* \
+        /tmp/* \
+    && groupadd --system --gid 10001 appgroup \
+    && useradd --system --uid 10001 --gid appgroup --no-create-home --shell /usr/sbin/nologin appuser \
+    && mkdir -p /data/uploads \
+    && chown appuser:appgroup /data/uploads
 
 WORKDIR /app
 
-# Copy only the virtualenv, application code, and Alembic migrations from builder
+# Copy only the virtualenv (includes installed finance package and email templates)
+# and Alembic migrations from builder; no duplicate /app/src copy.
 COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /app/src /app/src
 COPY alembic.ini ./alembic.ini
 COPY alembic/ ./alembic/
-
-# Ensure writable upload directory for non-root user
-RUN mkdir -p /data/uploads && chown appuser:appgroup /data/uploads
 
 USER appuser
 

@@ -256,6 +256,24 @@ jobs:
           cache-from: type=gha,scope=frontend-prod
           cache-to: type=gha,mode=max,scope=frontend-prod
 
+      - name: Verify image sizes and absence of build tools in backend runtime
+        run: |
+          set -euo pipefail
+          docker images --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}" finance-backend:prod finance-frontend:prod
+          for image in finance-backend:prod finance-frontend:prod; do
+            bytes=$(docker image inspect --format '{{.Size}}' "$image")
+            echo "$image size_bytes=$bytes"
+          done
+          docker run --rm --entrypoint sh finance-backend:prod -c '
+            for tool in uv uvx gcc g++ cc make pip pip3; do
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "ERROR: unexpected build tool in runtime image: $tool" >&2
+                exit 1
+              fi
+            done
+            echo "OK: no build tools found in finance-backend:prod"
+          '
+
       - name: Verify non-root user and HEALTHCHECK metadata
         run: |
           for image in finance-backend:prod finance-frontend:prod; do
